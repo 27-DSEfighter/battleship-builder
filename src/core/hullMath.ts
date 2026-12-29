@@ -7,10 +7,8 @@ const EPS = 1e-6;
 export function halfBeamAt(hull: HullParams, z: number): number {
   const u = (2 * z) / hull.length;
   if (Math.abs(u) > 1) return 0;
-  let k = 1;
-  if (u > 0.2) k = 1 - ((u - 0.2) / 0.8) ** 2;               // 尖艏
-  else if (u < -0.4) k = 1 - 0.35 * ((-u - 0.4) / 0.6) ** 2; // 方艉
-  return (hull.beam / 2) * k;
+  const k = u >= 0 ? 1 - u ** 2 : 1 - 0.65 * (-u) ** 2.6;
+  return (hull.beam / 2) * Math.sqrt(Math.max(0, k));
 }
 
 /** 以格為單位的矩形是否完全落在甲板內（半寬曲線為凹，檢查兩端即可） */

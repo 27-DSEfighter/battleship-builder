@@ -183,6 +183,7 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
       dirty = false;
       const s = ship.rebuild(bp);
       const bad = validateBlueprint(bp).length;
+      panel.querySelector('#stats')?.classList.toggle('danger', s.capsizeRisk);
       hud.stats([
         `排水量 ${s.displacement.toFixed(0)} t`,
         `吃水 ${s.draft.toFixed(1)} m／干舷 ${s.freeboard.toFixed(1)} m`,
@@ -190,6 +191,8 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
         `最高航速 ${s.maxSpeedKn.toFixed(1)} 節`,
         s.overloaded ? '超載：請加大船體或減少零件' : '',
         s.capsizeRisk ? '高翻覆風險：請加寬船體' : '',
+        s.gm > 0 && s.gm <= 1 ? '偏晃警示：穩定度偏低' : '',
+        s.powerMW ? '' : '未安裝動力煙囪，只能緩慢漂移',
         bad ? `${bad} 個零件超出可放置範圍` : '',
       ].filter(Boolean).join('\n'));
     },

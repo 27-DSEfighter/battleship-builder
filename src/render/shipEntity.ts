@@ -24,7 +24,8 @@ export class ShipEntity extends THREE.Group {
       if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
     });
     this.body.clear();
-    this.body.add(buildHull(bp.hull));
+    const s = computeStats(bp);
+    this.body.add(buildHull(bp.hull, s.draft));
     for (const p of bp.parts) {
       const slot = p.level === 1 ? findSlot(bp.parts, p)?.slot : undefined;
       if (p.level === 1 && !slot) continue;
@@ -34,7 +35,6 @@ export class ShipEntity extends THREE.Group {
       m.rotation.y = (p.rot * Math.PI) / 2;
       this.body.add(m);
     }
-    const s = computeStats(bp);
     this.cgBall.position.set(s.tcg, s.kg, s.lcg);
     this.position.y = -s.draft;
     this.rotation.set(s.visualTrimRad, 0, -s.heelRad); // +x 旋轉＝艏沉；-z 旋轉＝向 +X 傾

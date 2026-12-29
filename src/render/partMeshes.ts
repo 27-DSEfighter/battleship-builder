@@ -38,7 +38,7 @@ export function createPartMesh(type: PartType): THREE.Group {
     case 'turret_triple_380': return turret(8, 3.2, 3, 9);
     case 'sec_gun_127': return turret(3.6, 1.6, 1, 3);
     case 'barbette_tall':
-      add(g, cyl(3.6, 4, 4, 10), steel, 0, 2, 0);
+      add(g, cyl(3.6, 4, 3.5, 10), steel, 0, 1.75, 0);
       break;
     case 'bridge_std':
       add(g, box(7, 6, 11), steel, 0, 3, 0);

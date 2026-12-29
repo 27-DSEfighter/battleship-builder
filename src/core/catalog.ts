@@ -9,8 +9,8 @@ export const CATALOG: Record<PartType, PartDef> = {
   turret_twin_203: def('turret_twin_203', '雙聯 203mm 砲塔', 2, 2, 450, 2, 4, { isTurret: true }),
   turret_triple_380: def('turret_triple_380', '三聯 380mm 砲塔', 2, 2, 1600, 2, 5, { isTurret: true }),
   sec_gun_127: def('sec_gun_127', '127mm 副砲', 1, 1, 80, 1.5, 3, { isTurret: true }),
-  barbette_tall: def('barbette_tall', '高砲座', 2, 2, 500, 2, 4, {
-    slots: [{ dx: 0, dz: 0, w: 2, d: 2, baseY: 4 }],
+  barbette_tall: def('barbette_tall', '高砲座', 2, 2, 500, 2, 3.5, {
+    slots: [{ dx: 0, dz: 0, w: 2, d: 2, baseY: 3.5 }],
   }),
   bridge_std: def('bridge_std', '標準艦橋', 2, 3, 900, 5, 10, {
     slots: [

@@ -6,10 +6,12 @@ import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
 import { createSailHud } from '../ui/hudSail';
 
-const G = 9.8, V0 = 80;
-const RELOAD: Partial<Record<PartType, number>> = { turret_triple_380: 5, turret_twin_203: 3, sec_gun_127: 1.2 };
+const G = 9.8;
+const RANGE: Partial<Record<PartType, number>> = { turret_triple_380: 900, turret_twin_203: 600, sec_gun_127: 380 };
+const DAMAGE: Partial<Record<PartType, number>> = { turret_triple_380: 400, turret_twin_203: 120, sec_gun_127: 40 };
+const RELOAD: Partial<Record<PartType, number>> = { turret_triple_380: 11, turret_twin_203: 6, sec_gun_127: 2.5 };
 
-interface Gun { turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; }
+interface Gun { turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
 
 export function createSail(
   canvas: HTMLElement, scene: THREE.Scene, camera: THREE.Camera, controls: OrbitControls,
@@ -28,7 +30,7 @@ export function createSail(
   const sphere = new THREE.SphereGeometry(1, 8, 6);
   const basic = (color: string) => new THREE.MeshBasicMaterial({ color });
   const shellMat = basic('#ffd25a'), foamMat = basic('#e8f6fa'), buoyMat = basic('#ff5a36');
-  const buoys = [[60, 260], [-190, 150], [210, -90]].map(([x, z]) => {
+  const buoys = [[60, 260], [-330, 200], [480, -220]].map(([x, z]) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(4, 6, 14, 8), buoyMat);
     m.position.set(x, 5, z);
     world.add(m);
@@ -37,7 +39,18 @@ export function createSail(
   const marker = new THREE.Mesh(new THREE.RingGeometry(5, 7, 24).rotateX(-Math.PI / 2), basic('#f2b632'));
   world.add(marker);
 
-  const shells: { mesh: THREE.Mesh; v: THREE.Vector3 }[] = [];
+  const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3 }[] = [];
+  const column = new THREE.CylinderGeometry(0.6, 1, 1, 8);
+  const flashMat = basic('#ff8c1a');
+  const effects: { mesh: THREE.Mesh; life: number; grow: number }[] = [];
+  let report = '', capsizeTimer = 0;
+  function effect(geometry: THREE.BufferGeometry, material: THREE.Material, pos: THREE.Vector3, size: THREE.Vector3, grow: number) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.copy(pos);
+    mesh.scale.copy(size);
+    world.add(mesh);
+    effects.push({ mesh, life: 0.8, grow });
+  }
   const foam: { mesh: THREE.Mesh; life: number }[] = [];
   let foamNext = 0, foamTimer = 0;
   function spawnFoam(x: number, z: number, size: number) {
@@ -55,7 +68,8 @@ export function createSail(
     dock.setActive(false);
     stats = ship.rebuild(bp);
     length = bp.hull.length;
-    speed = yaw = throttle = rudder = roll = score = 0;
+    speed = yaw = throttle = rudder = roll = score = capsizeTimer = 0;
+    report = '';
     capsized = false;
     aim.set(0, 0, 250);
     buoys.forEach((b) => (b.visible = true));
@@ -68,7 +82,7 @@ export function createSail(
       let start = wrapAngle(base);
       for (let k = 0; k <= 90 && !isClear(arc, start); k++) start = wrapAngle(base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 45));
       turret.rotation.y = start - base;
-      return [{ turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 3 }];
+      return [{ turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 6, range: RANGE[p.type] ?? 600, damage: DAMAGE[p.type] ?? 100 }];
     });
     world.visible = active = true;
     hud.setSailing(true);
@@ -77,6 +91,7 @@ export function createSail(
   function exit() {
     world.visible = active = false;
     shells.splice(0).forEach((s) => world.remove(s.mesh));
+    effects.splice(0).forEach((e) => world.remove(e.mesh));
     foam.forEach((f) => { f.life = 0; f.mesh.visible = false; });
     ship.position.set(0, 0, 0);
     camera.position.sub(controls.target);
@@ -94,15 +109,16 @@ export function createSail(
       const dx = aim.x - from.x, dz = aim.z - from.z;
       const want = wrapAngle(Math.atan2(dx, dz) - yaw);
       if (g.cool > 0 || !isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
-      const d = Math.min(Math.hypot(dx, dz), (V0 * V0) / G);
-      const elev = 0.5 * Math.asin((G * d) / (V0 * V0));
+      const V0 = Math.sqrt(g.range * G);
+      const d = Math.min(Math.hypot(dx, dz), g.range);
+      const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
       const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
       const dir = g.yaw + yaw;
       const mesh = new THREE.Mesh(sphere, shellMat);
       mesh.position.copy(from);
-      mesh.scale.setScalar(g.reload > 4 ? 1.4 : 0.9);
+      mesh.scale.setScalar(g.damage > 200 ? 1.4 : 0.9);
       world.add(mesh);
-      shells.push({ mesh, v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
+      shells.push({ mesh, damage: g.damage, from: from.clone(), v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
       g.barrels.rotation.x = -elev;
       g.cool = g.reload;
       if (!all) break;
@@ -200,18 +216,37 @@ export function createSail(
         s.mesh.position.addScaledVector(s.v, dt);
         const hit = buoys.find((b) => b.visible && s.mesh.position.y < 14 &&
           Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 12);
-        if (hit) { hit.visible = false; score++; }
+        if (hit) {
+          hit.visible = false;
+          score++;
+          report = `命中！距離 ${Math.hypot(hit.position.x - s.from.x, hit.position.z - s.from.z).toFixed(0)} m，傷害 ${s.damage}`;
+          effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(6, 6, 6), 20);
+        }
         if (hit || s.mesh.position.y <= 0) {
           spawnFoam(s.mesh.position.x, s.mesh.position.z, 5);
+          if (!hit) effect(column, foamMat, s.mesh.position.clone().setY(7), new THREE.Vector3(2, 14, 2), 2);
           world.remove(s.mesh);
           shells.splice(i, 1);
         }
       }
 
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const e = effects[i];
+        e.life -= dt;
+        e.mesh.scale.x = e.mesh.scale.z += e.grow * dt;
+        if (e.life <= 0) { world.remove(e.mesh); effects.splice(i, 1); }
+      }
+      if (capsized && (capsizeTimer += dt) > 4) { // 自動扶正並回到起點
+        capsized = false;
+        speed = yaw = throttle = rudder = roll = capsizeTimer = 0;
+        camera.position.sub(controls.target);
+        controls.target.set(0, 0, 0);
+        ship.position.set(0, -stats.draft, 0);
+      }
       marker.position.set(aim.x, 1, aim.z);
       const ready = guns.filter((g) => g.cool <= 0).length;
-      hud.info(capsized ? '船隻翻覆了。返回船塢，加寬船體或降低重量。' :
-        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3`);
+      hud.info(capsized ? '船隻翻覆了！即將重置。回船塢加寬船體可避免再翻。' :
+        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3\n${report}`);
     },
   };
 }
