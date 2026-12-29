@@ -36,6 +36,12 @@
   #controls[hidden] { display: none; }
   #controls button { min-height: 64px; }
   #stats.danger { color: #ff8a80; font-weight: 700; }
+  #controls { grid-template-columns: 1fr; color: #eef4f6; background: #102a3acc; }
+  #controls .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+  #controls button { min-height: 52px; padding: 0 4px; }
+  #controls button:disabled { opacity: 0.4; }
+  #salvo { background: #a4473a; }
+  @media (min-width: 800px) { #controls { left: 50%; right: auto; width: 640px; transform: translateX(-50%); } }
 </style>
 </head>
 <body>

@@ -1,8 +1,16 @@
+import type { PartType } from '../core/types';
+
+export const GUN_GROUPS: [PartType, string][] = [
+  ['turret_triple_380', '380'], ['turret_twin_203', '203'], ['sec_gun_127', '127'],
+];
+
 export interface SailActions {
   toggle(): void;
   throttle(delta: number): void;
+  stop(): void;
   rudder(v: number): void;
-  salvo(): void;
+  range(m: number): void;
+  fire(type?: PartType): void; // 不指定 = 全部齊射
 }
 
 export function createSailHud(act: SailActions) {
@@ -12,15 +20,21 @@ export function createSailHud(act: SailActions) {
     <button id="go">開始試航</button>
     <p id="sailinfo" role="status" hidden></p>
     <div id="controls" hidden>
-      <button id="port">左舵</button><button id="stbd">右舵</button>
-      <button id="slow">減速</button><button id="fast">加速</button><button id="salvo">齊射</button>
+      <label>射距 <output id="rangeText"></output><input id="range" type="range" min="100" max="900" step="10"></label>
+      <div class="row">${GUN_GROUPS.map(([t], i) => `<button data-gun="${t}">${i + 1}</button>`).join('')}<button id="salvo">全部齊射</button></div>
+      <div class="row"><button id="port">◀ 左舵</button><button id="slow">減速</button><button id="halt">停車</button><button id="fast">加速</button><button id="stbd">右舵 ▶</button></div>
     </div>`;
   document.body.append(root);
-  const $ = (s: string) => root.querySelector<HTMLElement>(s)!;
-  $('#go').onclick = () => { $('#go').blur(); act.toggle(); };
-  $('#slow').onclick = () => act.throttle(-0.25);
-  $('#fast').onclick = () => act.throttle(0.25);
-  $('#salvo').onclick = () => { $('#salvo').blur(); act.salvo(); };
+  const $ = <T extends HTMLElement = HTMLElement>(s: string) => root.querySelector<T>(s)!;
+  const click = (s: string, f: () => void) => { const b = $(s); b.onclick = () => { b.blur(); f(); }; };
+  click('#go', act.toggle);
+  click('#slow', () => act.throttle(-0.25));
+  click('#fast', () => act.throttle(0.25));
+  click('#halt', act.stop);
+  click('#salvo', () => act.fire());
+  GUN_GROUPS.forEach(([t]) => click(`[data-gun="${t}"]`, () => act.fire(t)));
+  const slider = $<HTMLInputElement>('#range');
+  slider.oninput = () => act.range(Number(slider.value));
   for (const [id, v] of [['#port', -1], ['#stbd', 1]] as const) {
     const el = $(id);
     el.onpointerdown = (e) => { el.setPointerCapture(e.pointerId); act.rudder(v); };
@@ -30,6 +44,13 @@ export function createSailHud(act: SailActions) {
     setSailing(on: boolean) {
       $('#go').textContent = on ? '返回船塢' : '開始試航';
       $('#controls').hidden = $('#sailinfo').hidden = !on;
+    },
+    setRange(m: number) { slider.value = String(m); $('#rangeText').textContent = `${m} m`; },
+    setGun(type: PartType, text: string, enabled: boolean, selected: boolean) {
+      const b = $<HTMLButtonElement>(`[data-gun="${type}"]`);
+      b.textContent = text;
+      b.disabled = !enabled;
+      b.setAttribute('aria-pressed', String(selected));
     },
     info: (text: string) => ($('#sailinfo').textContent = text),
   };

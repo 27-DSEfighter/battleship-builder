@@ -5,14 +5,14 @@ import { stepFlooding } from '../core/flooding';
 import type { HullParams, PartType, ShipBlueprint, ShipStats } from '../core/types';
 import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
-import { createSailHud } from '../ui/hudSail';
+import { createSailHud, GUN_GROUPS } from '../ui/hudSail';
 
 const G = 9.8;
 const RANGE: Partial<Record<PartType, number>> = { turret_triple_380: 900, turret_twin_203: 600, sec_gun_127: 380 };
 const DAMAGE: Partial<Record<PartType, number>> = { turret_triple_380: 400, turret_twin_203: 120, sec_gun_127: 40 };
 const RELOAD: Partial<Record<PartType, number>> = { turret_triple_380: 11, turret_twin_203: 6, sec_gun_127: 2.5 };
 
-interface Gun { turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
+interface Gun { type: PartType; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
 
 export function createSail(
   canvas: HTMLElement, scene: THREE.Scene, camera: THREE.Camera, controls: OrbitControls,
@@ -25,7 +25,8 @@ export function createSail(
   let water = 0, sink = 0, trim = 0, foundering = false;
   let guns: Gun[] = [];
   let length = 100;
-  const aim = new THREE.Vector3(0, 0, 250);
+  let bearing = 0, range = 300;
+  let selected: PartType | undefined;
   const world = new THREE.Group();
   world.visible = false;
   scene.add(world);
@@ -39,7 +40,8 @@ export function createSail(
     world.add(m);
     return m;
   });
-  const marker = new THREE.Mesh(new THREE.RingGeometry(5, 7, 24).rotateX(-Math.PI / 2), basic('#f2b632'));
+  // 只顯示方位，不顯示落點
+  const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 0.3, 60).translate(0, 0, 110), basic('#f2b632'));
   world.add(marker);
 
   const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3 }[] = [];
@@ -78,7 +80,11 @@ export function createSail(
     speed = yaw = throttle = rudder = roll = score = capsizeTimer = 0;
     report = '';
     capsized = false;
-    aim.set(0, 0, 250);
+    bearing = 0;
+    range = 300;
+    selected = undefined;
+    camera.position.set(0, 75, -190); // 追尾視角：畫面右邊就是右舵方向
+    controls.target.set(0, 0, 0);
     buoys.forEach((b) => (b.visible = true));
     guns = bp.parts.filter(isGun).flatMap((p) => {
       const root = ship.getObjectByProperty('name', `part:${p.id}`);
@@ -89,10 +95,11 @@ export function createSail(
       let start = wrapAngle(base);
       for (let k = 0; k <= 90 && !isClear(arc, start); k++) start = wrapAngle(base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 45));
       turret.rotation.y = start - base;
-      return [{ turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 6, range: RANGE[p.type] ?? 600, damage: DAMAGE[p.type] ?? 100 }];
+      return [{ type: p.type, turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 6, range: RANGE[p.type] ?? 600, damage: DAMAGE[p.type] ?? 100 }];
     });
     world.visible = active = true;
     hud.setSailing(true);
+    hud.setRange(range);
   }
 
   function exit() {
@@ -101,53 +108,62 @@ export function createSail(
     effects.splice(0).forEach((e) => world.remove(e.mesh));
     foam.forEach((f) => { f.life = 0; f.mesh.visible = false; });
     ship.position.set(0, 0, 0);
-    camera.position.sub(controls.target);
+    camera.position.set(130, 90, 130);
     controls.target.set(0, 0, 0);
     dock.setActive(true);
     hud.setSailing(false);
   }
 
-  /** all=false 只發射一座就緒砲塔 */
-  function fire(all: boolean) {
+  /** type 未指定時所有就緒砲塔齊射 */
+  function fire(type?: PartType) {
     if (!active || capsized || foundering) return;
+    if (type) selected = type;
+    else selected = undefined;
     ship.updateMatrixWorld();
+    const want = wrapAngle(bearing - yaw);
     for (const g of guns) {
+      if ((type && g.type !== type) || g.cool > 0 || range > g.range) continue;
+      if (!isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
       const from = g.barrels.getWorldPosition(new THREE.Vector3());
-      const dx = aim.x - from.x, dz = aim.z - from.z;
-      const want = wrapAngle(Math.atan2(dx, dz) - yaw);
-      if (g.cool > 0 || !isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
       const V0 = Math.sqrt(g.range * G);
-      const d = Math.min(Math.hypot(dx, dz), g.range);
+      // 散布：射距 ±3%、方位 ±0.6°
+      const d = range * (1 + (Math.random() - 0.5) * 0.06);
+      const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.021;
       const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
       const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
-      const dir = g.yaw + yaw;
       const mesh = new THREE.Mesh(sphere, shellMat);
       mesh.position.copy(from);
       mesh.scale.setScalar(g.damage > 200 ? 1.4 : 0.9);
       world.add(mesh);
-      shells.push({ mesh, damage: g.damage, from: from.clone(), v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
+      // 砲彈帶有本艦速度，航行中射擊需要提前量
+      shells.push({ mesh, damage: g.damage, from: from.clone(), v: new THREE.Vector3(
+        Math.sin(dir) * vh + Math.sin(yaw) * speed, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh + Math.cos(yaw) * speed) });
       g.barrels.rotation.x = -elev;
       g.cool = g.reload;
-      if (!all) break;
     }
   }
 
   const commands = {
     setThrottle(delta: number) { throttle = Math.max(-0.25, Math.min(1, throttle + delta)); },
+    stop() { throttle = 0; },
     setRudder(v: number) { rudder = v; },
-    setAimPoint(x: number, y: number) {
+    setRange(m: number) { range = Math.max(100, Math.min(900, m)); hud.setRange(range); },
+    setAimPoint(x: number, y: number) { // 只取方位
       const ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
-      ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), aim);
+      const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+      if (p) bearing = Math.atan2(p.x - ship.position.x, p.z - ship.position.z);
     },
-    fireSalvo: () => fire(true),
+    fireSalvo: fire,
   };
 
   const hud = createSailHud({
     toggle: () => (active ? exit() : enter()),
     throttle: commands.setThrottle,
+    stop: commands.stop,
     rudder: commands.setRudder,
-    salvo: commands.fireSalvo,
+    range: commands.setRange,
+    fire: commands.fireSalvo,
   });
   const noop = () => {};
   bindBuildInput(canvas, {
@@ -155,23 +171,30 @@ export function createSail(
     tap: (x, y) => {
       if (!active) return;
       commands.setAimPoint(x, y);
-      if (matchMedia('(pointer: fine)').matches) fire(false);
+      if (matchMedia('(pointer: fine)').matches) fire(selected);
     },
     rotate: noop, toggleMirror: noop, undo: noop,
   });
   addEventListener('keydown', (e) => {
-    if (!active || e.repeat) return;
+    if (!active) return;
     const k = e.key.toLowerCase();
+    if (k === 'q') commands.setRange(range - 20);
+    if (k === 'e') commands.setRange(range + 20);
+    if (e.repeat) return;
     if (k === 'w') commands.setThrottle(0.25);
     if (k === 's') commands.setThrottle(-0.25);
+    if (k === 'x') commands.stop();
     if (k === 'a') commands.setRudder(-1);
     if (k === 'd') commands.setRudder(1);
-    if (k === ' ') { e.preventDefault(); commands.fireSalvo(); }
+    const group = GUN_GROUPS[Number(k) - 1];
+    if (group) fire(group[0]);
+    if (k === ' ') { e.preventDefault(); fire(); }
   });
   addEventListener('keyup', (e) => {
     const k = e.key.toLowerCase();
     if ((k === 'a' && rudder < 0) || (k === 'd' && rudder > 0)) commands.setRudder(0);
   });
+  addEventListener('blur', () => commands.setRudder(0));
 
   return {
     update(dt: number) {
@@ -201,7 +224,8 @@ export function createSail(
       ship.rotation.set(trim, yaw, -roll);
 
       const delta = ship.position.clone().sub(before).setY(0);
-      camera.position.add(delta);
+      // 鏡頭跟著艦艏轉
+      camera.position.sub(controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn * dt).add(controls.target).add(delta);
       controls.target.set(ship.position.x, 0, ship.position.z);
 
       foamTimer += dt;
@@ -218,9 +242,7 @@ export function createSail(
 
       for (const g of guns) {
         g.cool -= dt;
-        const p = g.turret.getWorldPosition(new THREE.Vector3());
-        const exact = wrapAngle(Math.atan2(aim.x - p.x, aim.z - p.z) - yaw);
-        g.yaw = stepYaw(g.arc, g.yaw, exact, dt * 0.8);
+        g.yaw = stepYaw(g.arc, g.yaw, wrapAngle(bearing - yaw), dt * 0.8);
         g.turret.rotation.y = wrapAngle(g.yaw - g.base);
       }
 
@@ -258,11 +280,19 @@ export function createSail(
         controls.target.set(0, 0, 0);
         ship.position.set(0, -stats.draft, 0);
       }
-      marker.position.set(aim.x, 1, aim.z);
-      const ready = guns.filter((g) => g.cool <= 0).length;
-      const flooded = water > 0 ? `\n進水 ${water.toFixed(0)} t${flood.immersion > 0 ? '　甲板入水！' : ''}` : '';
+      marker.position.set(ship.position.x, 1, ship.position.z);
+      marker.rotation.y = bearing;
+      for (const [type, name] of GUN_GROUPS) {
+        const group = guns.filter((g) => g.type === type);
+        const ready = group.filter((g) => g.cool <= 0).length;
+        const tooFar = group.length > 0 && range > group[0].range;
+        const wait = Math.ceil(Math.min(...group.map((g) => g.cool)));
+        const state = !group.length ? '無' : tooFar ? '超出射程' : ready ? `${ready}/${group.length}` : `裝填 ${wait}s`;
+        hud.setGun(type, `${name}mm　${state}`, group.length > 0 && !tooFar, selected === type);
+      }
+            const flooded = water > 0 ? `\n進水 ${water.toFixed(0)} t${flood.immersion > 0 ? '　甲板入水！' : ''}` : '';
       hud.info(foundering ? '船隻正在沉沒！' : capsized ? `船隻翻覆了！${flooded}` :
-        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3${flooded}\n${report}`);
+        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n命中 ${score}/3${flooded}\n${report}`);
     },
   };
 }
