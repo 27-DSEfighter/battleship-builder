@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeArc, isClear, isGun, stepYaw, wrapAngle } from '../core/firingArc';
-import type { PartType, ShipBlueprint, ShipStats } from '../core/types';
+import { stepFlooding } from '../core/flooding';
+import type { HullParams, PartType, ShipBlueprint, ShipStats } from '../core/types';
 import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
 import { createSailHud } from '../ui/hudSail';
@@ -20,6 +21,8 @@ export function createSail(
   let active = false, capsized = false;
   let speed = 0, yaw = 0, throttle = 0, rudder = 0, roll = 0, score = 0;
   let stats: ShipStats;
+  let hull: HullParams;
+  let water = 0, sink = 0, trim = 0, foundering = false;
   let guns: Gun[] = [];
   let length = 100;
   const aim = new THREE.Vector3(0, 0, 250);
@@ -68,6 +71,10 @@ export function createSail(
     dock.setActive(false);
     stats = ship.rebuild(bp);
     length = bp.hull.length;
+    hull = { ...bp.hull };
+    water = sink = 0;
+    foundering = false;
+    trim = stats.visualTrimRad;
     speed = yaw = throttle = rudder = roll = score = capsizeTimer = 0;
     report = '';
     capsized = false;
@@ -102,7 +109,7 @@ export function createSail(
 
   /** all=false 只發射一座就緒砲塔 */
   function fire(all: boolean) {
-    if (!active || capsized) return;
+    if (!active || capsized || foundering) return;
     ship.updateMatrixWorld();
     for (const g of guns) {
       const from = g.barrels.getWorldPosition(new THREE.Vector3());
@@ -169,22 +176,29 @@ export function createSail(
   return {
     update(dt: number) {
       if (!active) return;
-      const max = stats.maxSpeedMs;
-      speed += ((capsized ? 0 : stats.powerMW ? throttle * max : max) - speed) * Math.min(1, dt * 0.25);
+      const flood = stepFlooding(water, stats, hull, roll, dt);
+      water = flood.water;
+      foundering ||= flood.foundering;
+      const max = stats.maxSpeedMs / (1 + (2 * water) / stats.displacement);
+      speed += ((capsized || foundering ? 0 : stats.powerMW ? throttle * max : max) - speed) * Math.min(1, dt * 0.25);
       // +舵 = 右轉 = 偏航減少（+X 為左舷）
-      const turn = capsized ? 0 : -rudder * 2.5 * (speed / length);
+      const turn = capsized || foundering ? 0 : -rudder * (speed / (1.5 * length)); // 迴轉半徑約 1.5 倍船長
       yaw = wrapAngle(yaw + turn * dt);
       const before = ship.position.clone();
       ship.position.x += Math.sin(yaw) * speed * dt;
       ship.position.z += Math.cos(yaw) * speed * dt;
-      ship.position.y = -stats.draft;
 
       const force = speed * turn; // 向心加速度
-      if (stats.capsizeRisk && Math.abs(force) > 0.3) capsized = true;
+      if ((flood.gm <= 0 && Math.abs(force) > 0.3) || Math.abs(roll) > 1.05) capsized = true;
       const lean = capsized ? Math.sign(roll || 1) * 1.75 :
-        stats.gm > 0 ? stats.heelRad - Math.atan((2 * force * Math.max(0, stats.kg - stats.draft / 2)) / (G * stats.gm)) : -force * 0.5;
+        flood.gm > 0 ? stats.heelRad - Math.atan((force * Math.max(0, stats.kg - flood.draft / 2)) / (G * Math.max(0.3, flood.gm))) : -force * 0.8;
       roll += (Math.max(-1.75, Math.min(1.75, lean)) - roll) * Math.min(1, dt);
-      ship.rotation.set(stats.visualTrimRad, yaw, -roll);
+      if (foundering) {
+        sink += dt * (0.8 + sink * 0.15);
+        trim += dt * 0.03 * (stats.lcg >= 0 ? 1 : -1);
+      }
+      ship.position.y = -flood.draft * Math.max(0, Math.cos(roll)) - sink; // 繞水線橫搖
+      ship.rotation.set(trim, yaw, -roll);
 
       const delta = ship.position.clone().sub(before).setY(0);
       camera.position.add(delta);
@@ -236,17 +250,19 @@ export function createSail(
         e.mesh.scale.x = e.mesh.scale.z += e.grow * dt;
         if (e.life <= 0) { world.remove(e.mesh); effects.splice(i, 1); }
       }
-      if (capsized && (capsizeTimer += dt) > 4) { // 自動扶正並回到起點
-        capsized = false;
-        speed = yaw = throttle = rudder = roll = capsizeTimer = 0;
+      if (sink > hull.height + 25 && (capsizeTimer += dt) > 2) { // 沉沒後回到起點
+        capsized = foundering = false;
+        speed = yaw = throttle = rudder = roll = water = sink = capsizeTimer = 0;
+        trim = stats.visualTrimRad;
         camera.position.sub(controls.target);
         controls.target.set(0, 0, 0);
         ship.position.set(0, -stats.draft, 0);
       }
       marker.position.set(aim.x, 1, aim.z);
       const ready = guns.filter((g) => g.cool <= 0).length;
-      hud.info(capsized ? '船隻翻覆了！即將重置。回船塢加寬船體可避免再翻。' :
-        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3\n${report}`);
+      const flooded = water > 0 ? `\n進水 ${water.toFixed(0)} t${flood.immersion > 0 ? '　甲板入水！' : ''}` : '';
+      hud.info(foundering ? '船隻正在沉沒！' : capsized ? `船隻翻覆了！${flooded}` :
+        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3${flooded}\n${report}`);
     },
   };
 }
