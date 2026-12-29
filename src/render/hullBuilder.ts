@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { deckCells, halfBeamAt } from '../core/hullMath';
 import { CELL_SIZE, type HullParams } from '../core/types';
 
-const solid = (color: string) => new THREE.MeshStandardMaterial({ color, flatShading: true, side: THREE.DoubleSide });
+const solid = (color: string) => new THREE.MeshStandardMaterial({ color, flatShading: true, side: THREE.DoubleSide, metalness: 0.3, roughness: 0.55 });
 const hullMat = solid('#67757f'), bottomMat = solid('#8e352d'), bandMat = solid('#20272c'), deckMat = solid('#a8865f');
 const gridMat = new THREE.LineBasicMaterial({ color: '#3b2f22' });
 

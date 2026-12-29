@@ -2,7 +2,8 @@ export type BattleMode = 'practice' | 'endless' | 'daily';
 export interface Vec { x: number; z: number; }
 export interface Island extends Vec { r: number; }
 export interface Enemy extends Vec {
-  yaw: number; hp: number; speed: number; cool: number; reload: number; damage: number; error: number; side: 1 | -1;
+  yaw: number; hp: number; speed: number; cool: number; reload: number; damage: number; side: 1 | -1;
+  template: number; bias: { a: number; s: number }; seen: Vec; shots: number;
 }
 export interface Salvo { from: Vec; to: Vec; damage: number; }
 
@@ -29,7 +30,7 @@ export function generateIslands(rng: () => number): Island[] {
 }
 
 export function spawnWave(wave: number, rng: () => number, around: Vec, islands: Island[]): Enemy[] {
-  return Array.from({ length: Math.min(1 + Math.floor(wave / 2), 4) }, () => {
+  return Array.from({ length: Math.min(1 + Math.floor((wave - 1) / 2), 4) }, () => {
     let x = 0, z = 0;
     for (let tries = 0; tries < 20; tries++) {
       const a = rng() * Math.PI * 2;
@@ -39,9 +40,11 @@ export function spawnWave(wave: number, rng: () => number, around: Vec, islands:
     }
     return {
       x, z, yaw: Math.atan2(around.x - x, around.z - z),
-      hp: 250 + wave * 60, speed: Math.min(8 + wave * 0.6, 15), cool: 4 + rng() * 3,
-      reload: Math.max(5, 9 - wave * 0.4), damage: 40 + wave * 6,
-      error: Math.max(8, 40 - wave * 4), side: rng() < 0.5 ? 1 : -1,
+      hp: 250 + wave * 60, speed: Math.min(8 + wave * 0.6, 15), cool: 6 + rng() * 4,
+      reload: Math.max(8, 12 - wave * 0.4), damage: 18 + wave * 3,
+      side: rng() < 0.5 ? 1 : -1, template: rng() < 0.7 ? 0 : 1, seen: { x: 0, z: 0 }, shots: 0,
+      // 首輪齊射必有明顯測距誤差
+      bias: { a: (rng() < 0.5 ? -1 : 1) * (90 + rng() * 80), s: (rng() < 0.5 ? -1 : 1) * (30 + rng() * 40) },
     };
   });
 }
@@ -88,7 +91,14 @@ export function stepEnemy(e: Enemy, player: Vec, vel: Vec, islands: Island[], dt
     const t = d / (SHELL_SPEED * Math.cos(0.5 * Math.asin((9.8 * d) / SHELL_SPEED ** 2)));
     to = { x: player.x + vel.x * t, z: player.z + vel.z * t };
   }
-  to.x += (rng() - 0.5) * 2 * e.error;
-  to.z += (rng() - 0.5) * 2 * e.error;
+  // 觀測上一輪落點後修正；目標變速轉向會讓修正失準
+  const change = Math.hypot(vel.x - e.seen.x, vel.z - e.seen.z);
+  if (e.shots++) { e.bias.a *= 0.6; e.bias.s *= 0.6; }
+  e.seen = { ...vel };
+  e.bias.a += (rng() - 0.5) * (24 + change * 14);
+  e.bias.s += (rng() - 0.5) * (12 + change * 8);
+  const dir = Math.atan2(to.x - e.x, to.z - e.z);
+  to.x += Math.sin(dir) * e.bias.a + Math.cos(dir) * e.bias.s;
+  to.z += Math.cos(dir) * e.bias.a - Math.sin(dir) * e.bias.s;
   return { from: { x: e.x, z: e.z }, to, damage: e.damage };
 }

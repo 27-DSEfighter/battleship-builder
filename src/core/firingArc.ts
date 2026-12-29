@@ -15,8 +15,8 @@ export const mountY = (parts: PlacedPart[], p: PlacedPart) =>
 
 /** [dx, dz, 寬, 深（格）, 頂高（公尺）] */
 function blockers(p: PlacedPart): number[][] {
-  if (p.type === 'bridge_std') return [[0, 0, 2, 2.75, 6], [0, 0.5, 1.25, 1, 10]];
-  if (p.type === 'funnel_boiler') return [[0, 0, 1.75, 2.75, 2], [0, 0, 1.3, 1.3, 12]];
+  if (p.type.startsWith('bridge')) return [[0, 0, 2, 2.75, 6], [0, 0.5, 1.25, 1, 10]];
+  if (p.type === 'funnel_boiler' || p.type === 'turbine_high') return [[0, 0, 1.75, 2.75, 2], [0, 0, 1.3, 1.3, 12]];
   const d = CATALOG[p.type];
   return [[0, 0, d.w, d.d, d.height]];
 }

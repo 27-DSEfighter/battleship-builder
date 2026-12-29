@@ -1,8 +1,8 @@
 import type { BattleMode } from '../core/battle';
-import type { PartType } from '../core/types';
+import type { GunGroup } from '../core/types';
 
-export const GUN_GROUPS: [PartType, string][] = [
-  ['turret_triple_380', '380'], ['turret_twin_203', '203'], ['sec_gun_127', '127'],
+export const GUN_GROUPS: [GunGroup, string][] = [
+  ['heavy', '主砲'], ['medium', '中砲'], ['light', '副砲'], ['torpedo', '魚雷'],
 ];
 
 export interface SailActions {
@@ -11,7 +11,7 @@ export interface SailActions {
   stop(): void;
   rudder(v: number): void;
   range(m: number): void;
-  fire(type?: PartType): void; // 不指定 = 全部齊射
+  fire(type?: GunGroup): void; // 不指定 = 全部齊射
 }
 
 export function createSailHud(act: SailActions) {
@@ -52,7 +52,7 @@ export function createSailHud(act: SailActions) {
     },
     mode: () => $<HTMLSelectElement>('#mode').value as BattleMode,
     setRange(m: number) { slider.value = String(m); $('#rangeText').textContent = `${m} m`; },
-    setGun(type: PartType, text: string, enabled: boolean, selected: boolean) {
+    setGun(type: GunGroup, text: string, enabled: boolean, selected: boolean) {
       const b = $<HTMLButtonElement>(`[data-gun="${type}"]`);
       b.textContent = text;
       b.disabled = !enabled;

@@ -1,23 +1,23 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CATALOG } from '../core/catalog';
+import { sfx } from '../render/audio';
+import type { Fx } from '../render/fx';
 import { computeArc, isClear, isGun, stepYaw, wrapAngle } from '../core/firingArc';
 import { stepFlooding, type FloodSide } from '../core/flooding';
-import type { HullParams, PartType, ShipBlueprint, ShipStats } from '../core/types';
+import type { HullParams, GunGroup, ShipBlueprint, ShipStats } from '../core/types';
 import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
 import { createBattle } from './battle';
 import { createSailHud, GUN_GROUPS } from '../ui/hudSail';
 
 const G = 9.8;
-const RANGE: Partial<Record<PartType, number>> = { turret_triple_380: 900, turret_twin_203: 600, sec_gun_127: 380 };
-const DAMAGE: Partial<Record<PartType, number>> = { turret_triple_380: 400, turret_twin_203: 120, sec_gun_127: 40 };
-const RELOAD: Partial<Record<PartType, number>> = { turret_triple_380: 11, turret_twin_203: 6, sec_gun_127: 2.5 };
 
-interface Gun { type: PartType; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
+interface Gun { type: GunGroup; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
 
 export function createSail(
   canvas: HTMLElement, scene: THREE.Scene, camera: THREE.Camera, controls: OrbitControls,
-  ship: ShipEntity, maxParticles: number, dock: { blueprint(): ShipBlueprint; setActive(v: boolean): void },
+  ship: ShipEntity, fx: Fx, dock: { blueprint(): ShipBlueprint; setActive(v: boolean): void },
 ) {
   let active = false, capsized = false;
   let speed = 0, yaw = 0, throttle = 0, rudder = 0, roll = 0, score = 0;
@@ -29,14 +29,14 @@ export function createSail(
   let guns: Gun[] = [];
   let length = 100;
   let bearing = 0, range = 300;
-  let selected: PartType | undefined;
+  let selected: GunGroup | undefined;
   const world = new THREE.Group();
   world.visible = false;
   scene.add(world);
 
   const sphere = new THREE.SphereGeometry(1, 8, 6);
   const basic = (color: string) => new THREE.MeshBasicMaterial({ color });
-  const shellMat = basic('#ffd25a'), foamMat = basic('#e8f6fa'), buoyMat = basic('#ff5a36');
+  const shellMat = basic('#ffd25a'), buoyMat = basic('#ff5a36');
   const buoys = [[60, 260], [-330, 200], [480, -220]].map(([x, z]) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(4, 6, 14, 8), buoyMat);
     m.position.set(x, 5, z);
@@ -47,8 +47,7 @@ export function createSail(
   const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 0.3, 60).translate(0, 0, 110), basic('#f2b632'));
   world.add(marker);
 
-  const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3 }[] = [];
-  const column = new THREE.CylinderGeometry(0.6, 1, 1, 8);
+  const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3; torpedo: boolean }[] = [];
   const flashMat = basic('#ff8c1a');
   const effects: { mesh: THREE.Mesh; life: number; grow: number }[] = [];
   let report = '', capsizeTimer = 0;
@@ -59,19 +58,12 @@ export function createSail(
     world.add(mesh);
     effects.push({ mesh, life: 0.8, grow });
   }
-  const foam: { mesh: THREE.Mesh; life: number }[] = [];
-  let foamNext = 0, foamTimer = 0;
-  function spawnFoam(x: number, z: number, size: number) {
-    let f = foam[foamNext];
-    if (!f) { f = foam[foamNext] = { mesh: new THREE.Mesh(sphere, foamMat), life: 0 }; world.add(f.mesh); }
-    foamNext = (foamNext + 1) % maxParticles;
-    f.life = 3;
-    f.mesh.position.set(x, 0.3, z);
-    f.mesh.scale.set(size, 0.4, size);
-    f.mesh.visible = true;
+  function spawnFoam(x: number, z: number) {
+    fx.wake(new THREE.Vector3(x, 1, z));
   }
 
-  const battle = createBattle(scene);
+  const battle = createBattle(scene, fx);
+  let funnels: THREE.Vector3[] = [], accuracy = 1, smokeTimer = 0;
   let hp = 0;
   function restart() {
     hp = Math.round(stats.displacement / 8); // 耐久隨排水量
@@ -109,20 +101,22 @@ export function createSail(
       let start = wrapAngle(base);
       for (let k = 0; k <= 90 && !isClear(arc, start); k++) start = wrapAngle(base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 45));
       turret.rotation.y = start - base;
-      return [{ type: p.type, turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 6, range: RANGE[p.type] ?? 600, damage: DAMAGE[p.type] ?? 100 }];
+      return [{ type: CATALOG[p.type].gun!.group, turret, barrels, arc, base, yaw: start, cool: 0, reload: CATALOG[p.type].gun!.reload, range: CATALOG[p.type].gun!.range, damage: CATALOG[p.type].gun!.damage }];
     });
     world.visible = active = true;
     hud.setSailing(true);
     hud.setRange(range);
+    accuracy = bp.parts.some((p) => p.type === 'radar_mast') ? 0.6 : 1;
+    funnels = bp.parts.filter((p) => CATALOG[p.type].powerMW).map((p) => new THREE.Vector3(p.gx * 4, bp.hull.height + 12, p.gz * 4));
     restart();
   }
 
   function exit() {
     world.visible = active = false;
     battle.clear();
+    fx.clear();
     shells.splice(0).forEach((s) => world.remove(s.mesh));
     effects.splice(0).forEach((e) => world.remove(e.mesh));
-    foam.forEach((f) => { f.life = 0; f.mesh.visible = false; });
     ship.position.set(0, 0, 0);
     camera.position.set(130, 90, 130);
     controls.target.set(0, 0, 0);
@@ -145,7 +139,7 @@ export function createSail(
   }
 
   /** type 未指定時所有就緒砲塔齊射 */
-  function fire(type?: PartType) {
+  function fire(type?: GunGroup) {
     if (!active || capsized || foundering) return;
     if (type) selected = type;
     else selected = undefined;
@@ -161,18 +155,27 @@ export function createSail(
       for (const barrel of g.barrels.children) {
         const from = g.barrels.localToWorld(new THREE.Vector3(barrel.position.x, 0, barrel.position.z * 2));
         // 每發各自散布：射距 ±1.5%、方位 ±0.3°
-        const d = range * (1 + (Math.random() - 0.5) * 0.03);
-        const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105;
+        const d = range * (1 + (Math.random() - 0.5) * 0.03 * accuracy);
+        const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105 * accuracy;
         const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
         const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
         const mesh = new THREE.Mesh(sphere, shellMat);
         mesh.position.copy(from);
         mesh.scale.setScalar(g.damage > 200 ? 1.1 : 0.8);
         world.add(mesh);
-        shells.push({ mesh, damage: Math.round(g.damage / count), from, v: new THREE.Vector3(
-          Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
+        const torpedo = g.type === 'torpedo';
+        const v = torpedo ? new THREE.Vector3(Math.sin(dir) * 35, 0, Math.cos(dir) * 35)
+          : new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh);
+        if (torpedo) from.y = mesh.position.y = 0.8;
+        shells.push({ mesh, damage: Math.round(g.damage / count), from, torpedo, v });
       }
       g.cool = g.reload;
+      if (g.type !== 'torpedo') {
+        const size = Math.min(1, g.damage / 450);
+        fx.flash(g.barrels.localToWorld(new THREE.Vector3(0, 0, 7)));
+        fx.shake(size * 0.9);
+        sfx.gun(size);
+      }
     }
   }
 
@@ -297,6 +300,8 @@ export function createSail(
       if (damage && !foundering) {
         hp -= damage;
         report = `中彈！損失 ${damage}`;
+        fx.shake(1.5);
+        sfx.hit();
         effect(sphere, flashMat, ship.position.clone().setY(8), new THREE.Vector3(5, 5, 5), 15);
         if (hp <= 0) {
           foundering = true;
@@ -312,13 +317,7 @@ export function createSail(
       foamTimer += dt;
       if (Math.abs(speed) > 1 && foamTimer > 0.15) {
         foamTimer = 0;
-        spawnFoam(ship.position.x - Math.sin(yaw) * length / 2, ship.position.z - Math.cos(yaw) * length / 2, 3);
-      }
-      for (const f of foam) {
-        if (f.life <= 0) continue;
-        f.life -= dt;
-        f.mesh.scale.x = f.mesh.scale.z += dt * 2;
-        f.mesh.visible = f.life > 0;
+        spawnFoam(ship.position.x - Math.sin(yaw) * length / 2, ship.position.z - Math.cos(yaw) * length / 2);
       }
 
       for (const g of guns) {
@@ -329,12 +328,15 @@ export function createSail(
 
       for (let i = shells.length - 1; i >= 0; i--) {
         const s = shells[i];
-        s.v.y -= G * dt;
+        if (!s.torpedo) s.v.y -= G * dt;
+        else fx.wake(s.mesh.position);
         s.mesh.position.addScaledVector(s.v, dt);
         const struck = battle.hit(s.mesh.position, s.damage);
         if (struck) {
           if (struck === 'enemy') {
             report = `命中敵艦！傷害 ${s.damage}`;
+            fx.sparks(s.mesh.position);
+            sfx.hit();
             effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(4, 4, 4), 14);
           }
           world.remove(s.mesh);
@@ -345,14 +347,15 @@ export function createSail(
           Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 18);
         if (hit) {
           hit.visible = false;
+          fx.sparks(s.mesh.position);
+          sfx.hit();
           score++;
           report = `命中！距離 ${Math.hypot(hit.position.x - s.from.x, hit.position.z - s.from.z).toFixed(0)} m，傷害 ${s.damage}`;
           effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(6, 6, 6), 20);
         }
-        if (hit || s.mesh.position.y <= 0) {
-          spawnFoam(s.mesh.position.x, s.mesh.position.z, 5);
+        if (hit || s.mesh.position.y <= 0 || (s.torpedo && s.mesh.position.distanceTo(s.from) > 700)) {
+          if (!hit) { fx.splash(s.mesh.position); sfx.splash(); }
           if (!hit) report = spot(s.from, s.mesh.position) || report;
-          if (!hit) effect(column, foamMat, s.mesh.position.clone().setY(7), new THREE.Vector3(2, 14, 2), 2);
           world.remove(s.mesh);
           shells.splice(i, 1);
         }
@@ -376,6 +379,10 @@ export function createSail(
         controls.target.set(0, 0, 0);
         ship.position.set(0, -stats.draft, 0);
       }
+      if ((smokeTimer += dt) > 0.15 && !foundering) {
+        smokeTimer = 0;
+        for (const f of funnels) fx.smoke(ship.localToWorld(f.clone()));
+      }
       marker.position.set(ship.position.x, 1, ship.position.z);
       marker.rotation.y = bearing;
       for (const [type, name] of GUN_GROUPS) {
@@ -384,7 +391,7 @@ export function createSail(
         const tooFar = group.length > 0 && range > group[0].range;
         const wait = Math.ceil(Math.min(...group.map((g) => g.cool)));
         const state = !group.length ? '無' : tooFar ? '超出射程' : ready ? `${ready}/${group.length}` : `裝填 ${wait}s`;
-        hud.setGun(type, `${name}mm　${state}`, group.length > 0 && !tooFar, selected === type);
+        hud.setGun(type, `${name}　${state}`, group.length > 0 && !tooFar, selected === type);
       }
       const sideNames: Record<FloodSide, string> = { bow: '艦艏', stern: '艦艉', port: '左舷', starboard: '右舷' };
       const activeEntries = flood.entrySides.map((side) => sideNames[side]);

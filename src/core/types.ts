@@ -3,7 +3,11 @@ export const CELL_SIZE = 4; // 公尺
 
 export type PartType =
   | 'turret_twin_203' | 'turret_triple_380' | 'sec_gun_127'
-  | 'barbette_tall' | 'bridge_std' | 'funnel_boiler';
+  | 'barbette_tall' | 'bridge_std' | 'funnel_boiler'
+  | 'turret_triple_410' | 'turret_twin_356' | 'turret_triple_155' | 'turret_twin_100' | 'aa_40mm'
+  | 'torpedo_quad' | 'bridge_armored' | 'turbine_high' | 'funnel_small' | 'radar_mast';
+
+export type GunGroup = 'heavy' | 'medium' | 'light' | 'torpedo';
 
 export type Level = 0 | 1;
 
@@ -42,6 +46,7 @@ export interface PartDef {
   height: number;  // 遮擋計算用高度（公尺）
   powerMW: number;
   isTurret: boolean;
+  gun?: { group: GunGroup; range: number; reload: number; damage: number };
   slots: SlotDef[];
 }
 
