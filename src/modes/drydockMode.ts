@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { footprint, rotatedSlots } from '../core/catalog';
+import { CATALOG, footprint, rotatedSlots } from '../core/catalog';
 import { findSlot, mirrorOf, placementError, removePart, validateBlueprint } from '../core/hullMath';
+import { computeArc, mountY } from '../core/firingArc';
 import { clonePreset } from '../core/presets';
 import { CELL_SIZE, type PlacedPart, type Rot, type ShipBlueprint } from '../core/types';
-import { bindBuildInput } from '../input/inputManager';
+import { createArcMesh } from '../render/arcMesh';
+import { bindBuildInput, type BuildCommands } from '../input/inputManager';
 import { createPartMesh } from '../render/partMeshes';
 import type { ShipEntity } from '../render/shipEntity';
 import { createHud, type Tool } from '../ui/hudDrydock';
@@ -14,6 +16,7 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
   let rot: Rot = 0;
   let mirror = true;
   let dirty = true;
+  let active = true;
   let nextId = 0;
   let pointer: [number, number] | null = null;
   const history: ShipBlueprint[] = [];
@@ -99,7 +102,7 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
     }
   }
 
-  const commands = {
+  const commands: BuildCommands = {
     hover(x: number, y: number) { pointer = [x, y]; showGhosts(candidates(x, y)); },
     tap(x: number, y: number) {
       pointer = [x, y];
@@ -116,6 +119,15 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
       }
       const list = candidates(x, y);
       const bad = list.find((c) => c.error);
+      const gun = pick(x, y);
+      if (bad && gun && CATALOG[gun.type].isTurret) {
+        clearGhosts();
+        const fan = createArcMesh(computeArc(bp.parts, gun));
+        fan.position.set(gun.gx * CELL_SIZE, bp.hull.height + mountY(bp.parts, gun) + 2.5, gun.gz * CELL_SIZE);
+        ghosts.add(fan);
+        pointer = null;
+        return hud.message('綠色為射界');
+      }
       if (!list.length) return;
       if (bad) { showGhosts(list); return hud.message(`無法放置：${bad.error}`); }
       snapshot();
@@ -148,12 +160,26 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
   });
   hud.setHull(bp.hull);
   hud.setState(tool, mirror);
-  bindBuildInput(canvas, commands);
+  bindBuildInput(canvas, {
+    hover: (x, y) => { const p = active ? pick(x, y) : undefined;
+      if (active && !(p && CATALOG[p.type].isTurret)) commands.hover(x, y); },
+    tap: (x, y) => { if (active) commands.tap(x, y); },
+    rotate: () => { if (active) commands.rotate(); },
+    toggleMirror: () => { if (active) commands.toggleMirror(); },
+    undo: () => { if (active) commands.undo(); },
+  });
 
   return {
+    blueprint: () => bp,
+    setActive(v: boolean) {
+      active = v;
+      panel.hidden = !v;
+      clearGhosts();
+      if (v) dirty = true;
+    },
     /** 每幀呼叫；船殼最多每幀重建一次 */
     update() {
-      if (!dirty) return;
+      if (!active || !dirty) return;
       dirty = false;
       const s = ship.rebuild(bp);
       const bad = validateBlueprint(bp).length;

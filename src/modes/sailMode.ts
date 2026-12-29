@@ -1,0 +1,217 @@
+import * as THREE from 'three';
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { computeArc, isClear, isGun, stepYaw, wrapAngle } from '../core/firingArc';
+import type { PartType, ShipBlueprint, ShipStats } from '../core/types';
+import { bindBuildInput } from '../input/inputManager';
+import type { ShipEntity } from '../render/shipEntity';
+import { createSailHud } from '../ui/hudSail';
+
+const G = 9.8, V0 = 80;
+const RELOAD: Partial<Record<PartType, number>> = { turret_triple_380: 5, turret_twin_203: 3, sec_gun_127: 1.2 };
+
+interface Gun { turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; }
+
+export function createSail(
+  canvas: HTMLElement, scene: THREE.Scene, camera: THREE.Camera, controls: OrbitControls,
+  ship: ShipEntity, maxParticles: number, dock: { blueprint(): ShipBlueprint; setActive(v: boolean): void },
+) {
+  let active = false, capsized = false;
+  let speed = 0, yaw = 0, throttle = 0, rudder = 0, roll = 0, score = 0;
+  let stats: ShipStats;
+  let guns: Gun[] = [];
+  let length = 100;
+  const aim = new THREE.Vector3(0, 0, 250);
+  const world = new THREE.Group();
+  world.visible = false;
+  scene.add(world);
+
+  const sphere = new THREE.SphereGeometry(1, 8, 6);
+  const basic = (color: string) => new THREE.MeshBasicMaterial({ color });
+  const shellMat = basic('#ffd25a'), foamMat = basic('#e8f6fa'), buoyMat = basic('#ff5a36');
+  const buoys = [[60, 260], [-190, 150], [210, -90]].map(([x, z]) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(4, 6, 14, 8), buoyMat);
+    m.position.set(x, 5, z);
+    world.add(m);
+    return m;
+  });
+  const marker = new THREE.Mesh(new THREE.RingGeometry(5, 7, 24).rotateX(-Math.PI / 2), basic('#f2b632'));
+  world.add(marker);
+
+  const shells: { mesh: THREE.Mesh; v: THREE.Vector3 }[] = [];
+  const foam: { mesh: THREE.Mesh; life: number }[] = [];
+  let foamNext = 0, foamTimer = 0;
+  function spawnFoam(x: number, z: number, size: number) {
+    let f = foam[foamNext];
+    if (!f) { f = foam[foamNext] = { mesh: new THREE.Mesh(sphere, foamMat), life: 0 }; world.add(f.mesh); }
+    foamNext = (foamNext + 1) % maxParticles;
+    f.life = 3;
+    f.mesh.position.set(x, 0.3, z);
+    f.mesh.scale.set(size, 0.4, size);
+    f.mesh.visible = true;
+  }
+
+  function enter() {
+    const bp = dock.blueprint();
+    dock.setActive(false);
+    stats = ship.rebuild(bp);
+    length = bp.hull.length;
+    speed = yaw = throttle = rudder = roll = score = 0;
+    capsized = false;
+    aim.set(0, 0, 250);
+    buoys.forEach((b) => (b.visible = true));
+    guns = bp.parts.filter(isGun).flatMap((p) => {
+      const root = ship.getObjectByProperty('name', `part:${p.id}`);
+      const turret = root?.getObjectByName('turret'), barrels = root?.getObjectByName('barrels');
+      if (!turret || !barrels) return [];
+      const arc = computeArc(bp.parts, p);
+      const base = (p.rot * Math.PI) / 2;
+      let start = wrapAngle(base);
+      for (let k = 0; k <= 90 && !isClear(arc, start); k++) start = wrapAngle(base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 45));
+      turret.rotation.y = start - base;
+      return [{ turret, barrels, arc, base, yaw: start, cool: 0, reload: RELOAD[p.type] ?? 3 }];
+    });
+    world.visible = active = true;
+    hud.setSailing(true);
+  }
+
+  function exit() {
+    world.visible = active = false;
+    shells.splice(0).forEach((s) => world.remove(s.mesh));
+    foam.forEach((f) => { f.life = 0; f.mesh.visible = false; });
+    ship.position.set(0, 0, 0);
+    camera.position.sub(controls.target);
+    controls.target.set(0, 0, 0);
+    dock.setActive(true);
+    hud.setSailing(false);
+  }
+
+  /** all=false 只發射一座就緒砲塔 */
+  function fire(all: boolean) {
+    if (!active || capsized) return;
+    ship.updateMatrixWorld();
+    for (const g of guns) {
+      const from = g.barrels.getWorldPosition(new THREE.Vector3());
+      const dx = aim.x - from.x, dz = aim.z - from.z;
+      const want = wrapAngle(Math.atan2(dx, dz) - yaw);
+      if (g.cool > 0 || !isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
+      const d = Math.min(Math.hypot(dx, dz), (V0 * V0) / G);
+      const elev = 0.5 * Math.asin((G * d) / (V0 * V0));
+      const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
+      const dir = g.yaw + yaw;
+      const mesh = new THREE.Mesh(sphere, shellMat);
+      mesh.position.copy(from);
+      mesh.scale.setScalar(g.reload > 4 ? 1.4 : 0.9);
+      world.add(mesh);
+      shells.push({ mesh, v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
+      g.barrels.rotation.x = -elev;
+      g.cool = g.reload;
+      if (!all) break;
+    }
+  }
+
+  const commands = {
+    setThrottle(delta: number) { throttle = Math.max(-0.25, Math.min(1, throttle + delta)); },
+    setRudder(v: number) { rudder = v; },
+    setAimPoint(x: number, y: number) {
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), camera);
+      ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), aim);
+    },
+    fireSalvo: () => fire(true),
+  };
+
+  const hud = createSailHud({
+    toggle: () => (active ? exit() : enter()),
+    throttle: commands.setThrottle,
+    rudder: commands.setRudder,
+    salvo: commands.fireSalvo,
+  });
+  const noop = () => {};
+  bindBuildInput(canvas, {
+    hover: (x, y) => { if (active) commands.setAimPoint(x, y); },
+    tap: (x, y) => {
+      if (!active) return;
+      commands.setAimPoint(x, y);
+      if (matchMedia('(pointer: fine)').matches) fire(false);
+    },
+    rotate: noop, toggleMirror: noop, undo: noop,
+  });
+  addEventListener('keydown', (e) => {
+    if (!active || e.repeat) return;
+    const k = e.key.toLowerCase();
+    if (k === 'w') commands.setThrottle(0.25);
+    if (k === 's') commands.setThrottle(-0.25);
+    if (k === 'a') commands.setRudder(-1);
+    if (k === 'd') commands.setRudder(1);
+    if (k === ' ') { e.preventDefault(); commands.fireSalvo(); }
+  });
+  addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if ((k === 'a' && rudder < 0) || (k === 'd' && rudder > 0)) commands.setRudder(0);
+  });
+
+  return {
+    update(dt: number) {
+      if (!active) return;
+      const max = stats.maxSpeedMs;
+      speed += ((capsized ? 0 : stats.powerMW ? throttle * max : max) - speed) * Math.min(1, dt * 0.25);
+      // +舵 = 右轉 = 偏航減少（+X 為左舷）
+      const turn = capsized ? 0 : -rudder * 2.5 * (speed / length);
+      yaw = wrapAngle(yaw + turn * dt);
+      const before = ship.position.clone();
+      ship.position.x += Math.sin(yaw) * speed * dt;
+      ship.position.z += Math.cos(yaw) * speed * dt;
+      ship.position.y = -stats.draft;
+
+      const force = speed * turn; // 向心加速度
+      if (stats.capsizeRisk && Math.abs(force) > 0.3) capsized = true;
+      const lean = capsized ? Math.sign(roll || 1) * 1.75 :
+        stats.gm > 0 ? stats.heelRad - Math.atan((2 * force * Math.max(0, stats.kg - stats.draft / 2)) / (G * stats.gm)) : -force * 0.5;
+      roll += (Math.max(-1.75, Math.min(1.75, lean)) - roll) * Math.min(1, dt);
+      ship.rotation.set(stats.visualTrimRad, yaw, -roll);
+
+      const delta = ship.position.clone().sub(before).setY(0);
+      camera.position.add(delta);
+      controls.target.set(ship.position.x, 0, ship.position.z);
+
+      foamTimer += dt;
+      if (Math.abs(speed) > 1 && foamTimer > 0.15) {
+        foamTimer = 0;
+        spawnFoam(ship.position.x - Math.sin(yaw) * length / 2, ship.position.z - Math.cos(yaw) * length / 2, 3);
+      }
+      for (const f of foam) {
+        if (f.life <= 0) continue;
+        f.life -= dt;
+        f.mesh.scale.x = f.mesh.scale.z += dt * 2;
+        f.mesh.visible = f.life > 0;
+      }
+
+      for (const g of guns) {
+        g.cool -= dt;
+        const p = g.turret.getWorldPosition(new THREE.Vector3());
+        const exact = wrapAngle(Math.atan2(aim.x - p.x, aim.z - p.z) - yaw);
+        g.yaw = stepYaw(g.arc, g.yaw, exact, dt * 0.8);
+        g.turret.rotation.y = wrapAngle(g.yaw - g.base);
+      }
+
+      for (let i = shells.length - 1; i >= 0; i--) {
+        const s = shells[i];
+        s.v.y -= G * dt;
+        s.mesh.position.addScaledVector(s.v, dt);
+        const hit = buoys.find((b) => b.visible && s.mesh.position.y < 14 &&
+          Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 12);
+        if (hit) { hit.visible = false; score++; }
+        if (hit || s.mesh.position.y <= 0) {
+          spawnFoam(s.mesh.position.x, s.mesh.position.z, 5);
+          world.remove(s.mesh);
+          shells.splice(i, 1);
+        }
+      }
+
+      marker.position.set(aim.x, 1, aim.z);
+      const ready = guns.filter((g) => g.cool <= 0).length;
+      hud.info(capsized ? '船隻翻覆了。返回船塢，加寬船體或降低重量。' :
+        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n砲塔就緒 ${ready}/${guns.length}　命中 ${score}/3`);
+    },
+  };
+}

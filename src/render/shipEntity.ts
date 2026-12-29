@@ -14,6 +14,7 @@ export class ShipEntity extends THREE.Group {
 
   constructor() {
     super();
+    this.rotation.order = 'YXZ'; // 先偏航，再縱傾與橫搖
     this.cgBall.renderOrder = 10;
     this.add(this.body, this.cgBall);
   }
@@ -28,6 +29,7 @@ export class ShipEntity extends THREE.Group {
       const slot = p.level === 1 ? findSlot(bp.parts, p)?.slot : undefined;
       if (p.level === 1 && !slot) continue;
       const m = createPartMesh(p.type);
+      m.name = `part:${p.id}`;
       m.position.set(p.gx * CELL_SIZE, bp.hull.height + (slot?.baseY ?? 0), p.gz * CELL_SIZE);
       m.rotation.y = (p.rot * Math.PI) / 2;
       this.body.add(m);
