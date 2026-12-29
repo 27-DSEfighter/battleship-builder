@@ -138,20 +138,24 @@ export function createSail(
     for (const g of guns) {
       if ((type && g.type !== type) || g.cool > 0 || range > g.range) continue;
       if (!isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
-      const from = g.barrels.getWorldPosition(new THREE.Vector3());
       const V0 = Math.sqrt(g.range * G);
-      // 散布：射距 ±1.5%、方位 ±0.3°
-      const d = range * (1 + (Math.random() - 0.5) * 0.03);
-      const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105;
-      const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
-      const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
-      const mesh = new THREE.Mesh(sphere, shellMat);
-      mesh.position.copy(from);
-      mesh.scale.setScalar(g.damage > 200 ? 1.4 : 0.9);
-      world.add(mesh);
-      shells.push({ mesh, damage: g.damage, from: from.clone(), v: new THREE.Vector3(
-        Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
-      g.barrels.rotation.x = -elev;
+      g.barrels.rotation.x = -0.5 * Math.asin(Math.min(1, (G * range) / (V0 * V0)));
+      g.barrels.updateMatrixWorld(true);
+      const count = g.barrels.children.length; // 每根砲管一發
+      for (const barrel of g.barrels.children) {
+        const from = g.barrels.localToWorld(new THREE.Vector3(barrel.position.x, 0, barrel.position.z * 2));
+        // 每發各自散布：射距 ±1.5%、方位 ±0.3°
+        const d = range * (1 + (Math.random() - 0.5) * 0.03);
+        const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105;
+        const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
+        const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
+        const mesh = new THREE.Mesh(sphere, shellMat);
+        mesh.position.copy(from);
+        mesh.scale.setScalar(g.damage > 200 ? 1.1 : 0.8);
+        world.add(mesh);
+        shells.push({ mesh, damage: Math.round(g.damage / count), from, v: new THREE.Vector3(
+          Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
+      }
       g.cool = g.reload;
     }
   }
