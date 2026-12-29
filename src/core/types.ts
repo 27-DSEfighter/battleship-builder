@@ -7,6 +7,9 @@ export type PartType =
 
 export type Level = 0 | 1;
 
+/** 偏航 = rot × 90°；0 朝艦艏、1 朝 +X、2 朝艦艉、3 朝 -X */
+export type Rot = 0 | 1 | 2 | 3;
+
 export interface HullParams { length: number; beam: number; height: number; }
 
 /** gx/gz 為零件幾何中心（格），步進 0.5 */
@@ -16,6 +19,7 @@ export interface PlacedPart {
   gx: number;
   gz: number;
   level: Level;
+  rot: Rot;
 }
 
 export interface ShipBlueprint {

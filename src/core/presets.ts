@@ -6,7 +6,7 @@ const make = (name: string, hull: HullParams, rows: Row[]): ShipBlueprint => ({
   version: 1,
   name,
   hull,
-  parts: rows.map(([type, gx, gz, level = 0], i): PlacedPart => ({ id: `p${i}`, type, gx, gz, level })),
+  parts: rows.map(([type, gx, gz, level = 0], i): PlacedPart => ({ id: `p${i}`, type, gx, gz, level, rot: gz < 0 ? 2 : 0 })),
 });
 
 const HEAVY: Row[] = [

@@ -29,7 +29,7 @@ export class ShipEntity extends THREE.Group {
       if (p.level === 1 && !slot) continue;
       const m = createPartMesh(p.type);
       m.position.set(p.gx * CELL_SIZE, bp.hull.height + (slot?.baseY ?? 0), p.gz * CELL_SIZE);
-      if (p.gz < 0) m.rotation.y = Math.PI; // 後半部零件朝艉
+      m.rotation.y = (p.rot * Math.PI) / 2;
       this.body.add(m);
     }
     const s = computeStats(bp);

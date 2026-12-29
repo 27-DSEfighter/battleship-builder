@@ -1,5 +1,5 @@
-import { CATALOG } from './catalog';
-import { CELL_SIZE, type HullParams, type PlacedPart, type ShipBlueprint, type SlotDef } from './types';
+import { footprint, rotatedSlots } from './catalog';
+import { CELL_SIZE, type HullParams, type PlacedPart, type Rot, type ShipBlueprint, type SlotDef } from './types';
 
 const EPS = 1e-6;
 
@@ -38,10 +38,10 @@ export function deckCells(hull: HullParams): { gx: number; gz: number }[] {
 
 /** level 1 零件所使用的插槽；沒有支撐則回傳 null */
 export function findSlot(parts: PlacedPart[], p: PlacedPart): { parent: PlacedPart; slot: SlotDef } | null {
-  const me = CATALOG[p.type];
+  const me = footprint(p.type, p.rot);
   for (const parent of parts) {
     if (parent.level !== 0) continue;
-    for (const slot of CATALOG[parent.type].slots) {
+    for (const slot of rotatedSlots(parent.type, parent.rot)) {
       if (
         Math.abs(parent.gx + slot.dx - p.gx) < EPS &&
         Math.abs(parent.gz + slot.dz - p.gz) < EPS &&
@@ -55,10 +55,10 @@ export function findSlot(parts: PlacedPart[], p: PlacedPart): { parent: PlacedPa
 /** 回傳 null 代表可放置，否則為原因（UI 用來決定綠／紅幽靈） */
 export function placementError(hull: HullParams, parts: PlacedPart[], p: PlacedPart): string | null {
   if (!Number.isInteger(p.gx * 2) || !Number.isInteger(p.gz * 2)) return '座標須為 0.5 的倍數';
-  const me = CATALOG[p.type];
+  const me = footprint(p.type, p.rot);
   const overlap = parts.some((o) => {
     if (o.id === p.id || o.level !== p.level) return false;
-    const od = CATALOG[o.type];
+    const od = footprint(o.type, o.rot);
     return Math.abs(o.gx - p.gx) < (od.w + me.w) / 2 - EPS &&
            Math.abs(o.gz - p.gz) < (od.d + me.d) / 2 - EPS;
   });
@@ -69,7 +69,7 @@ export function placementError(hull: HullParams, parts: PlacedPart[], p: PlacedP
 
 /** 左右對稱：中軸線上不產生鏡像 */
 export function mirrorOf(p: PlacedPart, newId: string): PlacedPart | null {
-  return Math.abs(p.gx) < EPS ? null : { ...p, id: newId, gx: -p.gx };
+  return Math.abs(p.gx) < EPS ? null : { ...p, id: newId, gx: -p.gx, rot: ((4 - p.rot) % 4) as Rot };
 }
 
 /** 移除零件時一併移除其插槽上的零件 */

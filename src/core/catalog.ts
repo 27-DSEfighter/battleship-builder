@@ -1,4 +1,4 @@
-import type { PartDef, PartType } from './types';
+import type { PartDef, PartType, Rot, SlotDef } from './types';
 
 const def = (
   type: PartType, name: string, w: number, d: number, mass: number,
@@ -20,3 +20,17 @@ export const CATALOG: Record<PartType, PartDef> = {
   }),
   funnel_boiler: def('funnel_boiler', '煙囪鍋爐', 2, 3, 600, 5, 12, { powerMW: 45 }),
 };
+
+/** 旋轉後的佔格 */
+export function footprint(type: PartType, rot: Rot) {
+  const { w, d } = CATALOG[type];
+  return rot % 2 ? { w: d, d: w } : { w, d };
+}
+
+/** 插槽隨母零件旋轉 */
+export function rotatedSlots(type: PartType, rot: Rot): SlotDef[] {
+  return CATALOG[type].slots.map((s) => {
+    const [dx, dz] = [[s.dx, s.dz], [s.dz, -s.dx], [-s.dx, -s.dz], [-s.dz, s.dx]][rot];
+    return { ...s, dx, dz, w: rot % 2 ? s.d : s.w, d: rot % 2 ? s.w : s.d };
+  });
+}
