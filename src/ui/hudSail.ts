@@ -20,7 +20,7 @@ export function createSailHud(act: SailActions) {
     <button id="go">開始試航</button>
     <p id="sailinfo" role="status" hidden></p>
     <div id="controls" hidden>
-      <label>射距 <output id="rangeText"></output><input id="range" type="range" min="100" max="900" step="10"></label>
+      <div class="aim">射距 <output id="rangeText"></output><button id="near">−10</button><input id="range" type="range" min="100" max="900" step="10" aria-label="射距"><button id="far">+10</button></div>
       <div class="row">${GUN_GROUPS.map(([t], i) => `<button data-gun="${t}">${i + 1}</button>`).join('')}<button id="salvo">全部齊射</button></div>
       <div class="row"><button id="port">◀ 左舵</button><button id="slow">減速</button><button id="halt">停車</button><button id="fast">加速</button><button id="stbd">右舵 ▶</button></div>
     </div>`;
@@ -32,6 +32,8 @@ export function createSailHud(act: SailActions) {
   click('#fast', () => act.throttle(0.25));
   click('#halt', act.stop);
   click('#salvo', () => act.fire());
+  click('#near', () => act.range(Number($<HTMLInputElement>('#range').value) - 10));
+  click('#far', () => act.range(Number($<HTMLInputElement>('#range').value) + 10));
   GUN_GROUPS.forEach(([t]) => click(`[data-gun="${t}"]`, () => act.fire(t)));
   const slider = $<HTMLInputElement>('#range');
   slider.oninput = () => act.range(Number(slider.value));

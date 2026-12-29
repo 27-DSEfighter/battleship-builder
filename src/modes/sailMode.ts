@@ -114,6 +114,20 @@ export function createSail(
     hud.setSailing(false);
   }
 
+  /** 觀測員回報：落點相對最近浮標的偏差（只在 200 m 內回報） */
+  function spot(from: THREE.Vector3, at: THREE.Vector3) {
+    const gap = (b: THREE.Mesh) => Math.hypot(b.position.x - at.x, b.position.z - at.z);
+    const t = buoys.filter((b) => b.visible).sort((a, b) => gap(a) - gap(b))[0];
+    if (!t || gap(t) > 200) return '';
+    const ux = t.position.x - from.x, uz = t.position.z - from.z, len = Math.hypot(ux, uz);
+    const px = at.x - from.x, pz = at.z - from.z;
+    const along = (px * ux + pz * uz) / len - len;
+    const side = (pz * ux - px * uz) / len; // 正值 = 偏右
+    const r = Math.abs(along) < 10 ? '距離正好' : `${along < 0 ? '近了' : '遠了'} ${Math.abs(along).toFixed(0)} m`;
+    const l = Math.abs(side) < 10 ? '方位正好' : `偏${side > 0 ? '右' : '左'} ${Math.abs(side).toFixed(0)} m`;
+    return `觀測：${r}，${l}`;
+  }
+
   /** type 未指定時所有就緒砲塔齊射 */
   function fire(type?: PartType) {
     if (!active || capsized || foundering) return;
@@ -126,18 +140,17 @@ export function createSail(
       if (!isClear(g.arc, want) || Math.abs(wrapAngle(want - g.yaw)) > 0.06) continue;
       const from = g.barrels.getWorldPosition(new THREE.Vector3());
       const V0 = Math.sqrt(g.range * G);
-      // 散布：射距 ±3%、方位 ±0.6°
-      const d = range * (1 + (Math.random() - 0.5) * 0.06);
-      const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.021;
+      // 散布：射距 ±1.5%、方位 ±0.3°
+      const d = range * (1 + (Math.random() - 0.5) * 0.03);
+      const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105;
       const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
       const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
       const mesh = new THREE.Mesh(sphere, shellMat);
       mesh.position.copy(from);
       mesh.scale.setScalar(g.damage > 200 ? 1.4 : 0.9);
       world.add(mesh);
-      // 砲彈帶有本艦速度，航行中射擊需要提前量
       shells.push({ mesh, damage: g.damage, from: from.clone(), v: new THREE.Vector3(
-        Math.sin(dir) * vh + Math.sin(yaw) * speed, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh + Math.cos(yaw) * speed) });
+        Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh) });
       g.barrels.rotation.x = -elev;
       g.cool = g.reload;
     }
@@ -178,8 +191,8 @@ export function createSail(
   addEventListener('keydown', (e) => {
     if (!active) return;
     const k = e.key.toLowerCase();
-    if (k === 'q') commands.setRange(range - 20);
-    if (k === 'e') commands.setRange(range + 20);
+    if (k === 'q') commands.setRange(range - 10);
+    if (k === 'e') commands.setRange(range + 10);
     if (e.repeat) return;
     if (k === 'w') commands.setThrottle(0.25);
     if (k === 's') commands.setThrottle(-0.25);
@@ -251,7 +264,7 @@ export function createSail(
         s.v.y -= G * dt;
         s.mesh.position.addScaledVector(s.v, dt);
         const hit = buoys.find((b) => b.visible && s.mesh.position.y < 14 &&
-          Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 12);
+          Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 18);
         if (hit) {
           hit.visible = false;
           score++;
@@ -260,6 +273,7 @@ export function createSail(
         }
         if (hit || s.mesh.position.y <= 0) {
           spawnFoam(s.mesh.position.x, s.mesh.position.z, 5);
+          if (!hit) report = spot(s.from, s.mesh.position) || report;
           if (!hit) effect(column, foamMat, s.mesh.position.clone().setY(7), new THREE.Vector3(2, 14, 2), 2);
           world.remove(s.mesh);
           shells.splice(i, 1);
