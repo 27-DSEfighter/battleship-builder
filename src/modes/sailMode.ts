@@ -58,6 +58,7 @@ export function createSail(
     world.add(mesh);
     effects.push({ mesh, life: 0.8, grow });
   }
+  let foamTimer = 0;
   function spawnFoam(x: number, z: number) {
     fx.wake(new THREE.Vector3(x, 1, z));
   }
