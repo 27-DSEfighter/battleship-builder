@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computeArc, isClear, isGun, stepYaw, wrapAngle } from '../core/firingArc';
-import { stepFlooding } from '../core/flooding';
+import { stepFlooding, type FloodSide } from '../core/flooding';
 import type { HullParams, PartType, ShipBlueprint, ShipStats } from '../core/types';
 import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
@@ -23,6 +23,8 @@ export function createSail(
   let stats: ShipStats;
   let hull: HullParams;
   let water = 0, sink = 0, trim = 0, foundering = false;
+  let sinkPitch = 0, sinkHeel = 0, sinkPitchDirection = 0, sinkHeelDirection = 0;
+  let recordedPitchBias = 0, recordedHeelBias = 0, floodCause: FloodSide[] = [];
   let guns: Gun[] = [];
   let length = 100;
   let bearing = 0, range = 300;
@@ -74,7 +76,9 @@ export function createSail(
     stats = ship.rebuild(bp);
     length = bp.hull.length;
     hull = { ...bp.hull };
-    water = sink = 0;
+    water = sink = sinkPitch = sinkHeel = 0;
+    sinkPitchDirection = sinkHeelDirection = recordedPitchBias = recordedHeelBias = 0;
+    floodCause = [];
     foundering = false;
     trim = stats.visualTrimRad;
     speed = yaw = throttle = rudder = roll = score = capsizeTimer = 0;
@@ -216,9 +220,31 @@ export function createSail(
   return {
     update(dt: number) {
       if (!active) return;
-      const flood = stepFlooding(water, stats, hull, roll, dt);
+      const actualRoll = roll + sinkHeel;
+      const actualTrim = trim + sinkPitch;
+      const flood = stepFlooding(water, stats, hull, actualRoll, yaw, actualTrim, dt, sink);
       water = flood.water;
-      foundering ||= flood.foundering;
+      if (flood.immersion > 0.05) {
+        // 記住最早／最明顯的進水方向，避免船身逐漸整體沒入後失去方向資訊。
+        if (Math.abs(flood.longitudinalBias) > Math.abs(recordedPitchBias)) recordedPitchBias = flood.longitudinalBias;
+        if (Math.abs(flood.lateralBias) > Math.abs(recordedHeelBias)) recordedHeelBias = flood.lateralBias;
+        if (!floodCause.length && flood.entrySides.length) floodCause = [...flood.entrySides];
+      }
+      if (flood.foundering && !foundering) {
+        foundering = true;
+        sinkPitchDirection = Math.abs(recordedPitchBias) > 0.15
+          ? Math.sign(recordedPitchBias)
+          : Math.sign(trim || stats.lcg);
+        sinkHeelDirection = Math.abs(recordedHeelBias) > 0.15
+          ? Math.sign(recordedHeelBias)
+          : Math.sign(roll || stats.heelRad || stats.tcg);
+        // 下沉提示只顯示實際採用的傾斜方向。
+        floodCause = [];
+        if (sinkPitchDirection > 0) floodCause.push('bow');
+        else if (sinkPitchDirection < 0) floodCause.push('stern');
+        if (sinkHeelDirection > 0) floodCause.push('port');
+        else if (sinkHeelDirection < 0) floodCause.push('starboard');
+      }
       const max = stats.maxSpeedMs / (1 + (2 * water) / stats.displacement);
       speed += ((capsized || foundering ? 0 : stats.powerMW ? throttle * max : max) - speed) * Math.min(1, dt * 0.25);
       // +舵 = 右轉 = 偏航減少（+X 為左舷）
@@ -235,10 +261,15 @@ export function createSail(
       roll += (Math.max(-1.75, Math.min(1.75, lean)) - roll) * Math.min(1, dt);
       if (foundering) {
         sink += dt * (0.8 + sink * 0.15);
-        trim += dt * 0.03 * (stats.lcg >= 0 ? 1 : -1);
+        const progress = Math.min(1, sink / Math.max(1, hull.height * 0.65));
+        const tilt = 0.08 + progress * 0.48;
+        const settle = Math.min(1, dt * 1.8);
+        sinkPitch += (sinkPitchDirection * tilt - sinkPitch) * settle;
+        sinkHeel += (sinkHeelDirection * tilt * 0.82 - sinkHeel) * settle;
       }
-      ship.position.y = -flood.draft * Math.max(0, Math.cos(roll)) - sink; // 繞水線橫搖
-      ship.rotation.set(trim, yaw, -roll);
+      const visualRoll = roll + sinkHeel;
+      ship.position.y = -flood.draft * Math.max(0, Math.cos(visualRoll)) - sink; // 依橫傾角維持吃水，再逐漸下沉
+      ship.rotation.set(trim + sinkPitch, yaw, -visualRoll);
 
       const delta = ship.position.clone().sub(before).setY(0);
       // 鏡頭跟著艦艏轉
@@ -293,6 +324,9 @@ export function createSail(
       if (sink > hull.height + 25 && (capsizeTimer += dt) > 2) { // 沉沒後回到起點
         capsized = foundering = false;
         speed = yaw = throttle = rudder = roll = water = sink = capsizeTimer = 0;
+        sinkPitch = sinkHeel = sinkPitchDirection = sinkHeelDirection = 0;
+        recordedPitchBias = recordedHeelBias = 0;
+        floodCause = [];
         trim = stats.visualTrimRad;
         camera.position.sub(controls.target);
         controls.target.set(0, 0, 0);
@@ -308,8 +342,16 @@ export function createSail(
         const state = !group.length ? '無' : tooFar ? '超出射程' : ready ? `${ready}/${group.length}` : `裝填 ${wait}s`;
         hud.setGun(type, `${name}mm　${state}`, group.length > 0 && !tooFar, selected === type);
       }
-            const flooded = water > 0 ? `\n進水 ${water.toFixed(0)} t${flood.immersion > 0 ? '　甲板入水！' : ''}` : '';
-      hud.info(foundering ? '船隻正在沉沒！' : capsized ? `船隻翻覆了！${flooded}` :
+      const sideNames: Record<FloodSide, string> = { bow: '艦艏', stern: '艦艉', port: '左舷', starboard: '右舷' };
+      const activeEntries = flood.entrySides.map((side) => sideNames[side]);
+      const causeText = activeEntries.length ? activeEntries.join('、') : '';
+      const flooded = water > 0
+        ? `\n進水 ${water.toFixed(0)} t${causeText ? `　進水位置：${causeText}` : ''}${flood.immersion > 0 ? '　甲板入水！' : ''}`
+        : '';
+      const sinkText = foundering && floodCause.length
+        ? `\n下沉方向：${[...new Set(floodCause)].map((side) => sideNames[side]).join('、')}`
+        : '';
+      hud.info(foundering ? `船隻正在沉沒！${sinkText}${flooded}` : capsized ? `船隻翻覆了！${flooded}` :
         `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n命中 ${score}/3${flooded}\n${report}`);
     },
   };
