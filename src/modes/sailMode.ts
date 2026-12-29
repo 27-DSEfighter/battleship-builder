@@ -5,6 +5,7 @@ import { stepFlooding, type FloodSide } from '../core/flooding';
 import type { HullParams, PartType, ShipBlueprint, ShipStats } from '../core/types';
 import { bindBuildInput } from '../input/inputManager';
 import type { ShipEntity } from '../render/shipEntity';
+import { createBattle } from './battle';
 import { createSailHud, GUN_GROUPS } from '../ui/hudSail';
 
 const G = 9.8;
@@ -70,6 +71,15 @@ export function createSail(
     f.mesh.visible = true;
   }
 
+  const battle = createBattle(scene);
+  let hp = 0;
+  function restart() {
+    hp = Math.round(stats.displacement / 8); // 耐久隨排水量
+    const mode = hud.mode();
+    battle.start(mode);
+    buoys.forEach((b) => (b.visible = mode === 'practice'));
+  }
+
   function enter() {
     const bp = dock.blueprint();
     dock.setActive(false);
@@ -104,10 +114,12 @@ export function createSail(
     world.visible = active = true;
     hud.setSailing(true);
     hud.setRange(range);
+    restart();
   }
 
   function exit() {
     world.visible = active = false;
+    battle.clear();
     shells.splice(0).forEach((s) => world.remove(s.mesh));
     effects.splice(0).forEach((e) => world.remove(e.mesh));
     foam.forEach((f) => { f.life = 0; f.mesh.visible = false; });
@@ -120,8 +132,8 @@ export function createSail(
 
   /** 觀測員回報：落點相對最近浮標的偏差（只在 200 m 內回報） */
   function spot(from: THREE.Vector3, at: THREE.Vector3) {
-    const gap = (b: THREE.Mesh) => Math.hypot(b.position.x - at.x, b.position.z - at.z);
-    const t = buoys.filter((b) => b.visible).sort((a, b) => gap(a) - gap(b))[0];
+    const gap = (b: THREE.Object3D) => Math.hypot(b.position.x - at.x, b.position.z - at.z);
+    const t = [...buoys, ...battle.targets()].filter((b) => b.visible).sort((a, b) => gap(a) - gap(b))[0];
     if (!t || gap(t) > 200) return '';
     const ux = t.position.x - from.x, uz = t.position.z - from.z, len = Math.hypot(ux, uz);
     const px = at.x - from.x, pz = at.z - from.z;
@@ -274,6 +286,24 @@ export function createSail(
       ship.position.y = -flood.draft * Math.max(0, Math.cos(visualRoll)) - sink; // 依橫傾角維持吃水，再逐漸下沉
       ship.rotation.set(trim + sinkPitch, yaw, -visualRoll);
 
+      if (battle.aground(ship.position.x, ship.position.z)) { // 觸島：退回並停車
+        ship.position.x = before.x;
+        ship.position.z = before.z;
+        speed *= -0.3;
+        throttle = 0;
+      }
+      const damage = battle.update(dt, ship.position,
+        { x: Math.sin(yaw) * speed, z: Math.cos(yaw) * speed }, length, yaw);
+      if (damage && !foundering) {
+        hp -= damage;
+        report = `中彈！損失 ${damage}`;
+        effect(sphere, flashMat, ship.position.clone().setY(8), new THREE.Vector3(5, 5, 5), 15);
+        if (hp <= 0) {
+          foundering = true;
+          sinkPitchDirection = Math.random() < 0.5 ? 1 : -1;
+          floodCause = [sinkPitchDirection > 0 ? 'bow' : 'stern'];
+        }
+      }
       const delta = ship.position.clone().sub(before).setY(0);
       // 鏡頭跟著艦艏轉
       camera.position.sub(controls.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), turn * dt).add(controls.target).add(delta);
@@ -301,6 +331,16 @@ export function createSail(
         const s = shells[i];
         s.v.y -= G * dt;
         s.mesh.position.addScaledVector(s.v, dt);
+        const struck = battle.hit(s.mesh.position, s.damage);
+        if (struck) {
+          if (struck === 'enemy') {
+            report = `命中敵艦！傷害 ${s.damage}`;
+            effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(4, 4, 4), 14);
+          }
+          world.remove(s.mesh);
+          shells.splice(i, 1);
+          continue;
+        }
         const hit = buoys.find((b) => b.visible && s.mesh.position.y < 14 &&
           Math.hypot(b.position.x - s.mesh.position.x, b.position.z - s.mesh.position.z) < 18);
         if (hit) {
@@ -331,6 +371,7 @@ export function createSail(
         recordedPitchBias = recordedHeelBias = 0;
         floodCause = [];
         trim = stats.visualTrimRad;
+        restart();
         camera.position.sub(controls.target);
         controls.target.set(0, 0, 0);
         ship.position.set(0, -stats.draft, 0);
@@ -355,7 +396,7 @@ export function createSail(
         ? `\n下沉方向：${[...new Set(floodCause)].map((side) => sideNames[side]).join('、')}`
         : '';
       hud.info(foundering ? `船隻正在沉沒！${sinkText}${flooded}` : capsized ? `船隻翻覆了！${flooded}` :
-        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n命中 ${score}/3${flooded}\n${report}`);
+        `車速 ${Math.round(throttle * 100)}%　航速 ${(speed / 0.5144).toFixed(1)} 節\n${battle.status(hp) || `命中 ${score}/3`}${flooded}\n${report}`);
     },
   };
 }

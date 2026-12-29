@@ -1,3 +1,4 @@
+import type { BattleMode } from '../core/battle';
 import type { PartType } from '../core/types';
 
 export const GUN_GROUPS: [PartType, string][] = [
@@ -18,6 +19,7 @@ export function createSailHud(act: SailActions) {
   root.id = 'sail';
   root.innerHTML = `
     <button id="go">開始試航</button>
+    <select id="mode" aria-label="模式"><option value="practice">打靶</option><option value="endless">無盡波次</option><option value="daily">每日挑戰</option></select>
     <p id="sailinfo" role="status" hidden></p>
     <div id="controls" hidden>
       <div class="aim">射距 <output id="rangeText"></output><button id="near">−10</button><input id="range" type="range" min="100" max="900" step="10" aria-label="射距"><button id="far">+10</button></div>
@@ -45,8 +47,10 @@ export function createSailHud(act: SailActions) {
   return {
     setSailing(on: boolean) {
       $('#go').textContent = on ? '返回船塢' : '開始試航';
+      $('#mode').hidden = on;
       $('#controls').hidden = $('#sailinfo').hidden = !on;
     },
+    mode: () => $<HTMLSelectElement>('#mode').value as BattleMode,
     setRange(m: number) { slider.value = String(m); $('#rangeText').textContent = `${m} m`; },
     setGun(type: PartType, text: string, enabled: boolean, selected: boolean) {
       const b = $<HTMLButtonElement>(`[data-gun="${type}"]`);

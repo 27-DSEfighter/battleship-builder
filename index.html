@@ -55,6 +55,8 @@
     white-space: normal; text-align: center; font-size: 13px; padding: 4px 8px; background: #102a3acc; pointer-events: none; }
   [data-mode="mobile"] .parts { display: flex; overflow-x: auto; touch-action: pan-x; user-select: none; }
   [data-mode="mobile"] .parts button { flex: 0 0 96px; min-height: 64px; touch-action: pan-x; -webkit-touch-callout: none; }
+  #mode { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: calc(50% + 76px); max-width: 112px; }
+  #mode[hidden] { display: none; }
 </style>
 </head>
 <body>
