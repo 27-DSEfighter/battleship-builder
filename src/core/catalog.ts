@@ -17,7 +17,7 @@ export const CATALOG: Record<PartType, PartDef> = {
   turret_triple_155: def('turret_triple_155', '三聯 155mm 砲塔', 2, 2, 220, 1.8, 3.5, armed('medium', 500, 4, 105)),
   turret_twin_100: def('turret_twin_100', '雙聯 100mm 高平砲', 1, 1, 50, 1.3, 2.5, armed('light', 340, 1.8, 36)),
   aa_40mm: def('aa_40mm', '四聯 40mm 機砲', 1, 1, 15, 1, 2, armed('light', 220, 0.8, 16)),
-  torpedo_quad: def('torpedo_quad', '四聯魚雷發射管', 1, 2, 60, 1, 2, armed('torpedo', 900, 20, 600)),
+  torpedo_quad: def('torpedo_quad', '四聯魚雷發射管', 1, 2, 60, 1, 2, armed('torpedo', 900, 20, 200)),
   bridge_armored: def('bridge_armored', '裝甲艦橋', 2, 3, 1600, 5, 10, { slots: [
     { dx: -0.5, dz: -1, w: 1, d: 1, baseY: 6 }, { dx: 0.5, dz: -1, w: 1, d: 1, baseY: 6 }] }),
   turbine_high: def('turbine_high', '高輸出渦輪', 2, 3, 850, 4, 12, { powerMW: 80 }),

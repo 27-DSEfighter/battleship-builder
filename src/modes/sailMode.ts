@@ -332,10 +332,10 @@ export function createSail(
         if (!s.torpedo) s.v.y -= G * dt;
         else fx.wake(s.mesh.position);
         s.mesh.position.addScaledVector(s.v, dt);
-        const struck = battle.hit(s.mesh.position, s.damage);
+        const struck = battle.hit(s.mesh.position, s.damage, s.torpedo);
         if (struck) {
           if (struck === 'enemy') {
-            report = `命中敵艦！傷害 ${s.damage}`;
+            report = s.torpedo ? `魚雷命中！傷害 ${s.damage}，敵艦進水` : `命中敵艦！傷害 ${s.damage}`;
             fx.sparks(s.mesh.position);
             sfx.hit();
             effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(4, 4, 4), 14);

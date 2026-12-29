@@ -97,7 +97,8 @@ export function createBattle(scene: THREE.Scene, fx: Fx) {
       if (mode === 'practice') return 0;
       for (const e of enemies) {
         const salvo = stepEnemy(e.data, player, vel, islands, dt, rng);
-        e.mesh.position.set(e.data.x, e.y, e.data.z);
+        e.mesh.position.set(e.data.x, e.y - 4 * e.data.flood, e.data.z); // 進水下沉
+        e.mesh.rotation.z = 0.22 * e.data.flood * e.data.side; // 側傾
         e.mesh.rotation.y = e.data.yaw;
         const toPlayer = Math.atan2(player.x - e.data.x, player.z - e.data.z) - e.data.yaw;
         e.mesh.traverse((o) => { if (o.name === 'turret') o.rotation.y = toPlayer - o.parent!.rotation.y; });
@@ -124,12 +125,13 @@ export function createBattle(scene: THREE.Scene, fx: Fx) {
       }
       return damage;
     },
-    hit(p: THREE.Vector3, damage: number): 'enemy' | 'island' | null {
+    hit(p: THREE.Vector3, damage: number, torpedo: boolean): 'enemy' | 'island' | null {
       if (p.y < 30 && inIsland(p.x, p.z)) return 'island';
       if (p.y > 14) return null;
       for (const [i, e] of enemies.entries()) {
         const local = e.mesh.worldToLocal(p.clone());
         if (Math.abs(local.x) > e.beam / 2 || Math.abs(local.z) > e.length / 2) continue;
+        if (torpedo) { e.data.flood = Math.min(1, e.data.flood + 0.35); fx.splash(p); }
         if ((e.data.hp -= damage) <= 0) { fx.sparks(p); fx.splash(p); drop(e.mesh); enemies.splice(i, 1); }
         return 'enemy';
       }
@@ -140,7 +142,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx) {
     status(hp: number): string {
       if (mode === 'practice') return '';
       if (won) return `每日挑戰完成！剩餘耐久 ${hp}`;
-      return `${mode === 'daily' ? `每日 ${wave}/${DAILY_WAVES} 波` : `第 ${wave} 波`}　敵艦 ${enemies.length}　耐久 ${Math.max(0, hp)}`;
+      return `${mode === 'daily' ? `每日 ${wave}/${DAILY_WAVES} 波` : `第 ${wave} 波`}　敵艦 ${enemies.length}${enemies.some((e) => e.data.flood > 0) ? '（進水中）' : ''}　耐久 ${Math.max(0, hp)}`;
     },
   };
 }

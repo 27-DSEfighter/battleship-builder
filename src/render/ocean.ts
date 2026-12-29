@@ -29,7 +29,8 @@ export function createOcean(segments: number) {
   const normalMap = ripples();
   normalMap.repeat.set(REPEAT, REPEAT);
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-    color: '#0f3f55', roughness: 0.22, metalness: 0.35, normalMap, transparent: true, opacity: 0.93,
+    color: '#14566e', roughness: 0.7, metalness: 0.05, envMapIntensity: 0.3, normalMap,
+    normalScale: new THREE.Vector2(0.45, 0.45), transparent: true, opacity: 0.96,
   }));
   const pos = geometry.attributes.position;
   return {

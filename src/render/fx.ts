@@ -12,6 +12,16 @@ export function createFx(scene: THREE.Scene, limit: number) {
   const map = new THREE.CanvasTexture(c);
   const pool: P[] = [];
   let next = 0, shake = 0;
+  limit = Math.max(limit, 400); // 避免黑煙和尾流搶走水花粒子
+  const colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 10, 1, true).translate(0, 0.5, 0);
+  let columns: { m: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>; life: number }[] = [];
+  function column(p: THREE.Vector3) {
+    const m = new THREE.Mesh(colGeo, new THREE.MeshBasicMaterial({ color: '#f4fbff', transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    m.position.set(p.x, 0, p.z);
+    scene.add(m);
+    columns.push({ m, life: 1.4 });
+  }
+  const remove = (c: (typeof columns)[number]) => { scene.remove(c.m); c.m.material.dispose(); };
 
   function emit(pos: THREE.Vector3, color: string, n: number, life: number, a: number, b: number,
     spread: number, up: number, g = 0, o = 0.9, glow = false) {
@@ -34,12 +44,20 @@ export function createFx(scene: THREE.Scene, limit: number) {
   return {
     smoke: (p: THREE.Vector3) => emit(p, '#26282b', 1, 4, 4, 18, 3, 5, 0, 0.55),
     flash(p: THREE.Vector3) { emit(p, '#ffb347', 3, 0.15, 10, 18, 4, 1, 0, 1, true); emit(p, '#8d8780', 4, 1.6, 4, 14, 8, 2, 0, 0.6); },
-    splash(p: THREE.Vector3) { emit(p, '#eef8ff', 14, 1.6, 3, 9, 5, 28, 30); emit(p, '#cfe6ee', 8, 2.5, 6, 16, 14, 1, 0, 0.6); },
+    splash(p: THREE.Vector3) { column(p); emit(p, '#ffffff', 22, 1.8, 6, 14, 10, 30, 30, 1); emit(p, '#e4f3f8', 10, 2.8, 10, 28, 20, 1, 0, 0.8); },
     sparks(p: THREE.Vector3) { emit(p, '#ffcf5a', 18, 0.8, 2.5, 0.5, 40, 16, 35, 1, true); emit(p, '#ff6a1f', 3, 0.4, 8, 20, 4, 2, 0, 1, true); emit(p, '#333', 4, 2, 5, 14, 6, 4, 0, 0.6); },
     wake: (p: THREE.Vector3) => emit(p, '#e6f3f6', 1, 3, 5, 16, 1, 0, 0, 0.5),
     shake(m: number) { shake = Math.min(2.5, shake + m); },
     update(dt: number) {
       shake *= Math.exp(-6 * dt);
+      columns = columns.filter((c) => {
+        c.life -= dt;
+        if (c.life <= 0) { remove(c); return false; }
+        const k = 1 - c.life / 1.4;
+        c.m.scale.set(3 + k * 3, 1 + 26 * Math.sin(Math.PI * k), 3 + k * 3);
+        c.m.material.opacity = 0.9 * (1 - k * k);
+        return true;
+      });
       for (const p of pool) {
         if (p.life <= 0) continue;
         p.life -= dt;
@@ -51,7 +69,7 @@ export function createFx(scene: THREE.Scene, limit: number) {
         p.s.visible = p.life > 0;
       }
     },
-    clear() { pool.forEach((p) => { p.life = 0; p.s.visible = false; }); },
+    clear() { columns.forEach(remove); columns = []; pool.forEach((p) => { p.life = 0; p.s.visible = false; }); },
     offset: () => new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake),
   };
 }
