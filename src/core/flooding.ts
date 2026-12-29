@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { halfBeamAt } from './hullMath';
 import type { HullParams, ShipStats } from './types';
 
@@ -36,13 +35,10 @@ export function stepFlooding(
   const rawDraft = s.draft * load;
   const draft = Math.min(rawDraft, hull.height);
 
-  // 與 ShipEntity 的 YXZ 旋轉順序一致，計算甲板邊緣旋轉後的世界高度。
-  // 將船舶原點下移到吃水位置，再檢查艏、艉、左舷、右舷是否低於海面。
+  // 與 ShipEntity 的 YXZ 旋轉順序一致（偏航不影響高度），計算甲板邊緣的世界高度。
   const originY = -draft * Math.max(0, Math.cos(roll)) - sinkOffset;
-  const attitude = new THREE.Quaternion().setFromEuler(new THREE.Euler(trim, yaw, -roll, 'YXZ'));
-  const point = new THREE.Vector3();
   const deckEdgeY = (x: number, z: number) =>
-    originY + point.set(x, hull.height, z).applyQuaternion(attitude).y;
+    originY + (hull.height * Math.cos(roll) - x * Math.sin(roll)) * Math.cos(trim) - z * Math.sin(trim);
 
   // 沿左右舷各取樣整條甲板邊緣，避免艏部斜角進水時只檢查船頭中心而漏判。
   const depths: Record<FloodSide, number> = { bow: 0, stern: 0, port: 0, starboard: 0 };

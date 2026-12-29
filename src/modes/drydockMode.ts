@@ -157,6 +157,9 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
     rotate: () => commands.rotate(),
     mirror: () => commands.toggleMirror(),
     undo: () => commands.undo(),
+    drag: (x, y) => commands.hover(x, y),
+    drop: (x, y) => commands.tap(x, y),
+    cancel: clearGhosts,
   });
   hud.setHull(bp.hull);
   hud.setState(tool, mirror);
@@ -169,6 +172,18 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
     undo: () => { if (active) commands.undo(); },
   });
 
+  let framing = '';
+  /** 手機：把畫面中心上移，避免船被底部面板擋住 */
+  function frameView() {
+    const lift = active && document.body.dataset.mode === 'mobile' ? Math.round(panel.offsetHeight / 2) : 0;
+    const key = `${lift}:${innerWidth}:${innerHeight}`;
+    if (key === framing) return;
+    framing = key;
+    const cam = camera as THREE.PerspectiveCamera;
+    if (lift) cam.setViewOffset(innerWidth, innerHeight, 0, lift, innerWidth, innerHeight);
+    else cam.clearViewOffset();
+  }
+
   return {
     blueprint: () => bp,
     setActive(v: boolean) {
@@ -176,9 +191,11 @@ export function createDrydock(canvas: HTMLElement, panel: HTMLElement, camera: T
       panel.hidden = !v;
       clearGhosts();
       if (v) dirty = true;
+      frameView();
     },
     /** 每幀呼叫；船殼最多每幀重建一次 */
     update() {
+      frameView();
       if (!active || !dirty) return;
       dirty = false;
       const s = ship.rebuild(bp);

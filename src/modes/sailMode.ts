@@ -178,6 +178,8 @@ export function createSail(
     fireSalvo: fire,
   };
 
+  const touch = !matchMedia('(pointer: fine)').matches; // 觸控：射擊方位跟著視角
+
   const hud = createSailHud({
     toggle: () => (active ? exit() : enter()),
     throttle: commands.setThrottle,
@@ -188,9 +190,9 @@ export function createSail(
   });
   const noop = () => {};
   bindBuildInput(canvas, {
-    hover: (x, y) => { if (active) commands.setAimPoint(x, y); },
+    hover: (x, y) => { if (active && !touch) commands.setAimPoint(x, y); },
     tap: (x, y) => {
-      if (!active) return;
+      if (!active || touch) return;
       commands.setAimPoint(x, y);
       if (matchMedia('(pointer: fine)').matches) fire(selected);
     },
@@ -220,6 +222,7 @@ export function createSail(
   return {
     update(dt: number) {
       if (!active) return;
+      if (touch) bearing = Math.atan2(controls.target.x - camera.position.x, controls.target.z - camera.position.z);
       const actualRoll = roll + sinkHeel;
       const actualTrim = trim + sinkPitch;
       const flood = stepFlooding(water, stats, hull, actualRoll, yaw, actualTrim, dt, sink);

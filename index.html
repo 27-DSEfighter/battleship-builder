@@ -44,6 +44,17 @@
   @media (min-width: 800px) { #controls { left: 50%; right: auto; width: 640px; transform: translateX(-50%); } }
   #controls .aim { display: flex; align-items: center; gap: 8px; }
   #controls .aim button { min-width: 56px; }
+  .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  [data-mode="desktop"] #hullbtn { display: none; }
+  [data-mode="mobile"] #panel { max-height: 60vh; }
+  [data-mode="mobile"] .actions { grid-template-columns: repeat(5, 1fr); }
+  [data-mode="mobile"] #left > select, [data-mode="mobile"] #left > label { display: none; }
+  [data-mode="mobile"] #panel.hull-open #left > select { display: block; }
+  [data-mode="mobile"] #panel.hull-open #left > label { display: flex; }
+  [data-mode="mobile"] #stats { position: fixed; top: calc(60px + env(safe-area-inset-top)); left: 8px; right: 8px;
+    white-space: normal; text-align: center; font-size: 13px; padding: 4px 8px; background: #102a3acc; pointer-events: none; }
+  [data-mode="mobile"] .parts { display: flex; overflow-x: auto; touch-action: pan-x; user-select: none; }
+  [data-mode="mobile"] .parts button { flex: 0 0 96px; min-height: 64px; touch-action: pan-x; -webkit-touch-callout: none; }
 </style>
 </head>
 <body>
