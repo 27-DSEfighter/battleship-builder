@@ -5,5 +5,5 @@ import { defineConfig } from 'vite';
 const REPO = 'battleship-builder';
 
 export default defineConfig(({ command }) => ({
-  base: command === 'build' ? `/${REPO}/` : '/',
+  base: command === 'build' ? './' : '/', // relative so the built page can be packed into one file
 }));
