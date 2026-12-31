@@ -1,3 +1,4 @@
+import { paint } from './paint';
 import * as THREE from 'three';
 import type { PartType } from '../core/types';
 // @ts-ignore
@@ -13,17 +14,17 @@ const rustHook = {
     { float gr = smoothstep(2.6, 0.1, vWp.y); diffuseColor.rgb *= mix(1., .74, gr * .6);
       float rust = smoothstep(.62, .82, vn(vec2(vWp.x * 1.7 + vWp.z * 1.3, vWp.y * 2.2 + 7.))) * smoothstep(5.0, .4, vWp.y);
       float streak = smoothstep(.74, .95, vn(vec2((vWp.x + vWp.z) * 2.6, vWp.y * .3 + 3.))) * smoothstep(.2, 1.6, vWp.y);
-      float r = clamp(rust * .8 + streak * .6, 0., 1.);
+      float r = 0.; // 不顯示鏽跡
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.33, .165, .085), r * .7); }`,
   rough: `roughnessFactor += .10 * smoothstep(.62, .82, vn(vec2(vWp.x * 1.7 + vWp.z * 1.3, vWp.y * 2.2 + 7.))) * smoothstep(5.0, .4, vWp.y);`,
 };
 
 export const MAT = {
-  grey: surface('rusty_metal_02', { metres: 2.2, local: true, tint: '#cfdde6', rough: .44, bump: .8, vary: .24, key: 'partGrey', hook: rustHook }),
-  dark: surface('rusty_metal_02', { metres: 1.9, local: true, tint: '#343b41', rough: .52, bump: .8, vary: .26, key: 'partDark', hook: rustHook }),
-  red: surface('rusty_metal_02', { metres: 2.4, local: true, tint: '#8a4038', rough: .58, bump: .9, vary: .26, key: 'partRed', hook: rustHook }),
-  casing: surface('rusty_metal_02', { metres: 2.0, local: true, tint: '#c6d4dd', rough: .44, bump: .8, vary: .24, key: 'partCasing', hook: rustHook }),
-  deck: surface('rusty_metal_02', { metres: 2.0, local: true, tint: '#9aa2a6', rough: .5, bump: .8, vary: .28, key: 'partDeck', hook: rustHook }),
+  grey: paint( { metres: 2.2, local: true, tint: '#cfdde6', rough: .44, bump: .8, vary: .24, key: 'partGrey', hook: rustHook }),
+  dark: paint( { metres: 1.9, local: true, tint: '#343b41', rough: .52, bump: .8, vary: .26, key: 'partDark', hook: rustHook }),
+  red: paint( { metres: 2.4, local: true, tint: '#8a4038', rough: .58, bump: .9, vary: .26, key: 'partRed', hook: rustHook }),
+  casing: paint( { metres: 2.0, local: true, tint: '#c6d4dd', rough: .44, bump: .8, vary: .24, key: 'partCasing', hook: rustHook }),
+  deck: paint( { metres: 2.0, local: true, tint: '#9aa2a6', rough: .5, bump: .8, vary: .28, key: 'partDeck', hook: rustHook }),
   black: new THREE.MeshStandardMaterial({ color: '#07090b', roughness: .92, metalness: .1 }),
   canvas: new THREE.MeshStandardMaterial({ color: '#2b2a26', roughness: .96, metalness: 0 }),
   glass: new THREE.MeshPhysicalMaterial({ color: '#0b1116', roughness: .06, metalness: 0, clearcoat: 1, clearcoatRoughness: .04, envMapIntensity: 1.6 }),

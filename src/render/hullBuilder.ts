@@ -1,3 +1,4 @@
+import { paint } from './paint';
 import * as THREE from 'three';
 import { deckCells, halfBeamAt } from '../core/hullMath';
 import { CELL_SIZE, type HullParams } from '../core/types';
@@ -18,7 +19,7 @@ const hullHook = {
       float streak = step(.68, hh(vec2(floor(rc), 2.1))) * smoothstep(.52, .08, abs(fract(rc) - .5 + (vn(vec2(floor(rc), vWp.y * .5)) - .5) * .7));
       float fromTop = smoothstep(uDeck - 6.5, uDeck - .5, vWp.y);
       float low = smoothstep(uDraft + 1.6, uDraft + .05, vWp.y);
-      float rust = clamp(streak * fromTop * .55 + low * .5, 0., 1.) * side;
+      float rust = 0.; // 不顯示鏽跡
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.30, .155, .085), rust * .7); }`,
   rough: `roughnessFactor += .10 * smoothstep(.68, .95, vn(vec2(vWp.z * .8 + 13., vWp.y * .35))) * smoothstep(.2, 2.5, vWp.y) * abs(vWn.x);`,
 };
@@ -27,9 +28,9 @@ const deckHook = {
   color: `{ float v = vn(vWp.xz * .21 + 4.) * .6 + vn(vWp.xz * .9) * .4; diffuseColor.rgb *= .78 + .36 * v; float worn = smoothstep(.55, .9, vn(vec2(vWp.x * .09, vWp.z * .05) + 9.)); diffuseColor.rgb *= mix(1., .8, worn); }`,
 };
 
-const upperMat = surface('rusty_metal_02', { metres: 2.8, local: true, tint: '#d4e0e7', rough: .46, bump: 1.0, vary: .28, key: 'hullUpper', uniforms: U, hook: hullHook });
-const bandMat = surface('rusty_metal_02', { metres: 1.9, local: true, tint: '#1a1e21', rough: .5, bump: 1.0, vary: .3, key: 'hullBand', uniforms: U });
-const bottomMat = surface('rusty_metal_02', { metres: 2.3, local: true, tint: '#7a342b', rough: .7, bump: 1.0, vary: .3, key: 'hullBottom', uniforms: U });
+const upperMat = paint( { metres: 2.8, local: true, tint: '#d4e0e7', rough: .46, bump: 1.0, vary: .28, key: 'hullUpper', uniforms: U, hook: hullHook });
+const bandMat = paint( { metres: 1.9, local: true, tint: '#1a1e21', rough: .5, bump: 1.0, vary: .3, key: 'hullBand', uniforms: U });
+const bottomMat = paint( { metres: 2.3, local: true, tint: '#7a342b', rough: .7, bump: 1.0, vary: .3, key: 'hullBottom', uniforms: U });
 const deckMat = surface('wood_floor_worn', { metres: 2.6, local: true, tint: '#f8efdb', rough: .17, bump: 1.0, vary: .3, key: 'hullDeck', hook: deckHook });
 const gridMat = new THREE.LineBasicMaterial({ color: '#2c251c', transparent: true, opacity: .5 });
 const railMat = new THREE.MeshStandardMaterial({ color: '#3d4348', roughness: .6, metalness: .55 });

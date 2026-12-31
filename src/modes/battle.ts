@@ -3,6 +3,10 @@ import {
   createRng, dailySeed, DAILY_WAVES, generateIslands, spawnWave, stepEnemy,
   type BattleMode, type Enemy, type Island, type Salvo, type Vec,
 } from '../core/battle';
+import { computeStats } from '../core/physics';
+import { newSeaState, stepShip, type SeaState } from '../core/seakeeping';
+import type { HullParams, ShipStats } from '../core/types';
+import { createShell } from '../render/shell';
 import { PRESETS } from '../core/presets';
 import { sfx } from '../render/audio';
 import type { Fx } from '../render/fx';
@@ -11,7 +15,7 @@ import { buildIsland, type IslandKit } from '../render/island';
 import { makeFlag } from '../render/hullBuilder';
 
 const G = 9.8, V = 80;
-interface Foe { data: Enemy; mesh: ShipEntity; length: number; beam: number; y: number; smoke: number; }
+interface Foe { data: Enemy; mesh: ShipEntity; length: number; beam: number; smoke: number; sea: SeaState; stats: ShipStats; hull: HullParams; }
 
 export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | null = null) {
   const root = new THREE.Group();
@@ -27,7 +31,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
   let shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number }[] = [];
 
   const drop = (o: THREE.Object3D) => {
-    o.traverse((c) => { if (c instanceof THREE.Mesh && c.geometry !== ball) c.geometry.dispose(); });
+    o.traverse((c) => { if (c instanceof THREE.Mesh && !c.geometry.userData.shared) c.geometry.dispose(); });
     root.remove(o);
   };
   function clear() {
@@ -52,7 +56,9 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
       staff.position.set(0, bp.hull.height + 12.5, -bp.hull.length * 0.3 + 3.5);
       mesh.add(staff);
       root.add(mesh);
-      enemies.push({ data, mesh, length: bp.hull.length, beam: bp.hull.beam, y: mesh.position.y, smoke: 0 });
+      const stats = computeStats(bp);
+      enemies.push({ data, mesh, length: bp.hull.length, beam: bp.hull.beam, smoke: 0, stats, hull: bp.hull,
+        sea: newSeaState(data.yaw, stats.maxSpeedMs * 0.5, stats.visualTrimRad) });
     }
   }
 
@@ -66,7 +72,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         const p = o.localToWorld(new THREE.Vector3(b.position.x, 0, b.position.z * 2));
         const d = Math.min(dist * (1 + (rng() - 0.5) * 0.07), (V * V) / G), dir = aim + (rng() - 0.5) * 0.025;
         const vh = V * Math.cos(0.5 * Math.asin(Math.min(1, (G * d) / (V * V)))), t = Math.max(0.1, d / vh);
-        const mesh = new THREE.Mesh(ball, shellMat);
+        const mesh = createShell();
         mesh.position.copy(p);
         root.add(mesh);
         shells.push({ mesh, damage, v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - p.y) / t, Math.cos(dir) * vh) });
@@ -89,11 +95,18 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
     },
     update(dt: number, player: Vec, vel: Vec, length: number, yaw: number): number {
       if (mode === 'practice') return 0;
-      for (const e of enemies) {
-        const salvo = stepEnemy(e.data, player, vel, islands, dt, rng);
-        e.mesh.position.set(e.data.x, e.y - 4 * e.data.flood, e.data.z); // 進水下沉
-        e.mesh.rotation.z = 0.22 * e.data.flood * e.data.side; // 側傾
-        e.mesh.rotation.y = e.data.yaw;
+      for (let k = enemies.length - 1; k >= 0; k--) {
+        const e = enemies[k], d = e.data, sea = e.sea;
+        const salvo = stepEnemy(d, player, vel, islands, dt, rng);
+        const { y } = stepShip(sea, e.stats, e.hull, d.throttle, d.rudder, dt);
+        const nx = d.x + Math.sin(sea.yaw) * sea.speed * dt, nz = d.z + Math.cos(sea.yaw) * sea.speed * dt;
+        if (inIsland(nx, nz, 20)) sea.speed *= -0.3;
+        else { d.x = nx; d.z = nz; }
+        d.yaw = sea.yaw;
+        e.mesh.position.set(d.x, y, d.z);
+        e.mesh.rotation.set(sea.trim + sea.sinkPitch, sea.yaw, -(sea.roll + sea.sinkHeel));
+        if (sea.foundering && sea.sink > e.hull.height + 25) { drop(e.mesh); enemies.splice(k, 1); continue; }
+        if (sea.foundering || sea.capsized) continue;
         const toPlayer = Math.atan2(player.x - e.data.x, player.z - e.data.z) - e.data.yaw;
         e.mesh.traverse((o) => { if (o.name === 'turret') o.rotation.y = toPlayer - o.parent!.rotation.y; });
         if ((e.smoke += dt) > 0.3) { e.smoke = 0; fx.smoke(e.mesh.localToWorld(new THREE.Vector3(0, 24, -8))); }
@@ -108,6 +121,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         const s = shells[i], p = s.mesh.position;
         s.v.y -= G * dt;
         p.addScaledVector(s.v, dt);
+        s.mesh.lookAt(p.clone().add(s.v));
         const dx = p.x - player.x, dz = p.z - player.z;
         const along = dx * Math.sin(yaw) + dz * Math.cos(yaw), side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
         const hit = p.y < 10 && Math.abs(along) < length / 2 && Math.abs(side) < 12;
@@ -122,21 +136,24 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
     hit(p: THREE.Vector3, damage: number, torpedo: boolean): 'enemy' | 'island' | null {
       if (p.y < 30 && inIsland(p.x, p.z)) return 'island';
       if (p.y > 14) return null;
-      for (const [i, e] of enemies.entries()) {
+      for (const e of enemies) {
+        if (e.sea.foundering) continue;
         const local = e.mesh.worldToLocal(p.clone());
         if (Math.abs(local.x) > e.beam / 2 || Math.abs(local.z) > e.length / 2) continue;
-        if (torpedo) { e.data.flood = Math.min(1, e.data.flood + 0.35); fx.splash(p); }
-        if ((e.data.hp -= damage) <= 0) { fx.sparks(p); fx.splash(p); drop(e.mesh); enemies.splice(i, 1); }
+        if (torpedo) { e.sea.water += 0.12 * e.stats.displacement; fx.splash(p); }
+        if ((e.data.hp -= damage) <= 0) { // 擊沉：走和玩家相同的下沉過程
+          fx.sparks(p); e.sea.foundering = true; e.sea.pitchDir = rng() < 0.5 ? 1 : -1;
+        }
         return 'enemy';
       }
       return null;
     },
     aground: (x: number, z: number) => inIsland(x, z, 20),
-    targets: (): THREE.Object3D[] => enemies.map((e) => e.mesh),
+    targets: (): THREE.Object3D[] => enemies.filter((e) => !e.sea.foundering).map((e) => e.mesh),
     status(hp: number): string {
       if (mode === 'practice') return '';
       if (won) return `每日挑戰完成！剩餘耐久 ${hp}`;
-      return `${mode === 'daily' ? `每日 ${wave}/${DAILY_WAVES} 波` : `第 ${wave} 波`}　敵艦 ${enemies.length}${enemies.some((e) => e.data.flood > 0) ? '（進水中）' : ''}　耐久 ${Math.max(0, hp)}`;
+      return `${mode === 'daily' ? `每日 ${wave}/${DAILY_WAVES} 波` : `第 ${wave} 波`}　敵艦 ${enemies.length}${enemies.some((e) => e.sea.water > 0 && !e.sea.foundering) ? '（進水中）' : ''}　耐久 ${Math.max(0, hp)}`;
     },
   };
 }

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { stepShip, type SeaState } from '../core/seakeeping';
+import { createShell } from '../render/shell';
 import { CATALOG } from '../core/catalog';
 import { sfx } from '../render/audio';
 import type { Fx } from '../render/fx';
@@ -171,7 +173,7 @@ export function createSail(
         const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105 * accuracy;
         const elev = 0.5 * Math.asin(Math.min(1, (G * d) / (V0 * V0)));
         const vh = V0 * Math.cos(elev), t = Math.max(0.1, d / vh);
-        const mesh = new THREE.Mesh(sphere, shellMat);
+        const mesh = createShell();
         mesh.position.copy(from);
         mesh.scale.setScalar(g.damage > 200 ? 1.1 : 0.8);
         world.add(mesh);
@@ -251,56 +253,17 @@ export function createSail(
       clock += dt;
       if (!active) { env.audio?.(dt, 0, 0, false, false); return; }
       if (touch) bearing = Math.atan2(controls.target.x - camera.position.x, controls.target.z - camera.position.z);
-      const actualRoll = roll + sinkHeel;
-      const actualTrim = trim + sinkPitch;
-      const flood = stepFlooding(water, stats, hull, actualRoll, yaw, actualTrim, dt, sink);
-      water = flood.water;
-      if (flood.immersion > 0.05) {
-        // 記住最早／最明顯的進水方向，避免船身逐漸整體沒入後失去方向資訊。
-        if (Math.abs(flood.longitudinalBias) > Math.abs(recordedPitchBias)) recordedPitchBias = flood.longitudinalBias;
-        if (Math.abs(flood.lateralBias) > Math.abs(recordedHeelBias)) recordedHeelBias = flood.lateralBias;
-        if (!floodCause.length && flood.entrySides.length) floodCause = [...flood.entrySides];
-      }
-      if (flood.foundering && !foundering) {
-        foundering = true;
-        sinkPitchDirection = Math.abs(recordedPitchBias) > 0.15
-          ? Math.sign(recordedPitchBias)
-          : Math.sign(trim || stats.lcg);
-        sinkHeelDirection = Math.abs(recordedHeelBias) > 0.15
-          ? Math.sign(recordedHeelBias)
-          : Math.sign(roll || stats.heelRad || stats.tcg);
-        // 下沉提示只顯示實際採用的傾斜方向。
-        floodCause = [];
-        if (sinkPitchDirection > 0) floodCause.push('bow');
-        else if (sinkPitchDirection < 0) floodCause.push('stern');
-        if (sinkHeelDirection > 0) floodCause.push('port');
-        else if (sinkHeelDirection < 0) floodCause.push('starboard');
-      }
-      const max = stats.maxSpeedMs / (1 + (2 * water) / stats.displacement);
-      speed += ((capsized || foundering ? 0 : stats.powerMW ? throttle * max : max) - speed) * Math.min(1, dt * 0.25);
-      // +舵 = 右轉 = 偏航減少（+X 為左舷）
-      const turn = capsized || foundering ? 0 : -rudder * (speed / (1.5 * length)); // 迴轉半徑約 1.5 倍船長
-      yaw = wrapAngle(yaw + turn * dt);
+      const sea: SeaState = { speed, yaw, roll, water, sink, trim, sinkPitch, sinkHeel, capsized, foundering,
+        pitchDir: sinkPitchDirection, heelDir: sinkHeelDirection, pitchBias: recordedPitchBias, heelBias: recordedHeelBias, cause: floodCause };
+      const { flood, turn, y } = stepShip(sea, stats, hull, throttle, rudder, dt);
+      ({ speed, yaw, roll, water, sink, sinkPitch, sinkHeel, capsized, foundering } = sea);
+      sinkPitchDirection = sea.pitchDir; sinkHeelDirection = sea.heelDir;
+      recordedPitchBias = sea.pitchBias; recordedHeelBias = sea.heelBias; floodCause = sea.cause;
       const before = ship.position.clone();
       ship.position.x += Math.sin(yaw) * speed * dt;
       ship.position.z += Math.cos(yaw) * speed * dt;
-
-      const force = speed * turn; // 向心加速度
-      if ((flood.gm <= 0 && Math.abs(force) > 0.3) || Math.abs(roll) > 1.05) capsized = true;
-      const lean = capsized ? Math.sign(roll || 1) * 1.75 :
-        flood.gm > 0 ? stats.heelRad - Math.atan((force * Math.max(0, stats.kg - flood.draft / 2)) / (G * Math.max(0.3, flood.gm))) : -force * 0.8;
-      roll += (Math.max(-1.75, Math.min(1.75, lean)) - roll) * Math.min(1, dt);
-      if (foundering) {
-        sink += dt * (0.8 + sink * 0.15);
-        const progress = Math.min(1, sink / Math.max(1, hull.height * 0.65));
-        const tilt = 0.08 + progress * 0.48;
-        const settle = Math.min(1, dt * 1.8);
-        sinkPitch += (sinkPitchDirection * tilt - sinkPitch) * settle;
-        sinkHeel += (sinkHeelDirection * tilt * 0.82 - sinkHeel) * settle;
-      }
-      const visualRoll = roll + sinkHeel;
-      ship.position.y = -flood.draft * Math.max(0, Math.cos(visualRoll)) - sink; // 依橫傾角維持吃水，再逐漸下沉
-      ship.rotation.set(trim + sinkPitch, yaw, -visualRoll);
+      ship.position.y = y;
+      ship.rotation.set(trim + sinkPitch, yaw, -(roll + sinkHeel));
 
       if (battle.aground(ship.position.x, ship.position.z)) { // 觸島：退回並停車
         ship.position.x = before.x;
@@ -344,6 +307,7 @@ export function createSail(
         if (!s.torpedo) s.v.y -= G * dt;
         else fx.wake(s.mesh.position);
         s.mesh.position.addScaledVector(s.v, dt);
+        s.mesh.lookAt(s.mesh.position.clone().add(s.v));
         const struck = battle.hit(s.mesh.position, s.damage, s.torpedo);
         if (struck) {
           if (struck === 'enemy') {
