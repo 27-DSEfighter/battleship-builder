@@ -49,7 +49,7 @@
   #controls .aim button { min-width: 56px; }
   .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
   [data-mode="desktop"] #hullbtn { display: none; }
-  [data-mode="mobile"] #panel { max-height: 60vh; }
+  [data-mode="mobile"] #panel { max-height: 60vh; background: rgba(8, 17, 24, .8); backdrop-filter: none; -webkit-backdrop-filter: none; } /* a filter here would trap the fixed #stats inside the panel */
   [data-mode="mobile"] .actions { grid-template-columns: repeat(5, 1fr); }
   [data-mode="mobile"] #left > select, [data-mode="mobile"] #left > label { display: none; }
   [data-mode="mobile"] #panel.hull-open #left > select { display: block; }
@@ -60,6 +60,10 @@
   [data-mode="mobile"] .parts button { flex: 0 0 96px; min-height: 64px; touch-action: pan-x; -webkit-touch-callout: none; }
   #mode { position: fixed; top: calc(8px + env(safe-area-inset-top)); left: calc(50% + 76px); max-width: 112px; }
   #mode[hidden] { display: none; }
+  #mode, #weather { color: rgba(238, 244, 246, .92); padding: 0 8px; }
+  #mode option, #weather option { background: #0e1e2a; color: #eef4f6; }
+  #weather { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: calc(50% + 76px); max-width: 112px; }
+  #weather:disabled { opacity: .55; }
 </style>
 </head>
 <body>
