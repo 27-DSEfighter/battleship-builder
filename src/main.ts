@@ -46,8 +46,8 @@ async function boot() {
     u.uSunPow.value = w.seaSun;
     u.uSunDir.value.copy(sun.dir); u.uSunCol.value.copy(sun.color);
     u.uSkyAvg.value.copy(weather.skyAvg);
-    u.uDeep.value.set(w.deep); u.uCrest.value.set(w.crest);
-    fx.setLight(sun, w.lit);
+    u.uDeep.value.set(w.deep); u.uCrest.value.set(w.crest); u.uFog.value = w.fog;
+    fx.setLight(sun, w.lit, w.wind);
     gulls.setLight(sun, w.lit);
     setFoamLight(w.lit);
     spray.m.uniforms.uC.value.set('#dce8ee').multiplyScalar(w.lit);
