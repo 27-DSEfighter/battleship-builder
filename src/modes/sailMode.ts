@@ -80,7 +80,8 @@ export function createSail(
   }
 
   const battle = createBattle(scene, fx, env.islandKit ?? null);
-  let funnels: THREE.Vector3[] = [], accuracy = 1, smokeTimer = 0;
+  let accuracy = 1, smokeTimer = 0;
+  const stackNodes: THREE.Object3D[] = [];
   const propellers: THREE.Object3D[] = [];
   /** degrees per second of the screws at full speed: a fixed pitch screw turns with shaft speed, so spin follows the ship's speed */
   const PROP_SPIN_FULL = 520;
@@ -127,7 +128,16 @@ export function createSail(
     hud.setSailing(true);
     hud.setRange(range);
     accuracy = bp.parts.some((p) => p.type === 'radar_mast') ? 0.6 : 1;
-    funnels = bp.parts.filter((p) => CATALOG[p.type].powerMW).map((p) => new THREE.Vector3(p.gx * 4, bp.hull.height + 12, p.gz * 4));
+
+    // smoke leaves from each funnel mouth: read the 'stack' node of every powered part (fallback = the old part-centre + 12 m)
+    stackNodes.length = 0;
+    for (const p of bp.parts) {
+      if (!CATALOG[p.type].powerMW) continue;
+      const root = ship.getObjectByProperty('name', `part:${p.id}`);
+      let found = false;
+      root?.traverse((o) => { if (o.name === 'stack') { stackNodes.push(o); found = true; } });
+      if (!found) stackNodes.push({ getWorldPosition: (v: THREE.Vector3) => v.set(p.gx * 4, bp.hull.height + 12, p.gz * 4) } as THREE.Object3D);
+    }
     propellers.length = 0;
     ship.traverse((o) => { if (o.name === 'propeller') propellers.push(o); });
     restart();
@@ -388,7 +398,7 @@ export function createSail(
       if ((smokeTimer += dt) > 0.2 && !foundering) {
         smokeTimer = 0;
         const vel = new THREE.Vector3(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed);
-        for (const f of funnels) fx.smoke(ship.localToWorld(f.clone()), vel);
+        for (const st of stackNodes) fx.smoke(st.getWorldPosition(new THREE.Vector3()), vel);
       }
       // wake ribbon, bow spray, engine and sea sound
       env.wake?.update(dt, clock, { x: ship.position.x, z: ship.position.z, yaw, speed: foundering ? speed * 0.2 : speed, length, beam: hull.beam, sailing: true });

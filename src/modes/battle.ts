@@ -16,7 +16,7 @@ import { makeFlag } from '../render/hullBuilder';
 import { waveHeightAt } from '../render/sea';
 
 const G = 9.8, V = 80;
-interface Foe { data: Enemy; mesh: ShipEntity; length: number; beam: number; smoke: number; sea: SeaState; stats: ShipStats; hull: HullParams; }
+interface Foe { data: Enemy; mesh: ShipEntity; length: number; beam: number; smoke: number; sea: SeaState; stats: ShipStats; hull: HullParams; stacks: THREE.Object3D[]; }
 
 export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | null = null) {
   const clock = { t: 0 };
@@ -59,7 +59,11 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
       mesh.add(staff);
       root.add(mesh);
       const stats = computeStats(bp);
-      enemies.push({ data, mesh, length: bp.hull.length, beam: bp.hull.beam, smoke: 0, stats, hull: bp.hull,
+      // smoke from the enemy's own funnel mouths: 'stack' nodes on powered parts (fallback = the old fixed point)
+      const stacks: THREE.Object3D[] = [];
+      mesh.traverse((o) => { if (o.name === 'stack') stacks.push(o); });
+      if (!stacks.length) stacks.push({ getWorldPosition: (v: THREE.Vector3) => mesh.localToWorld(v.set(0, 24, -8)) } as THREE.Object3D);
+      enemies.push({ data, mesh, length: bp.hull.length, beam: bp.hull.beam, smoke: 0, stats, hull: bp.hull, stacks,
         sea: newSeaState(data.yaw, stats.maxSpeedMs * 0.5, stats.visualTrimRad) });
     }
   }
@@ -114,7 +118,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         if (sea.foundering || sea.capsized) continue;
         const toPlayer = Math.atan2(player.x - e.data.x, player.z - e.data.z) - e.data.yaw;
         e.mesh.traverse((o) => { if (o.name === 'turret') o.rotation.y = toPlayer - o.parent!.rotation.y; });
-        if ((e.smoke += dt) > 0.3) { e.smoke = 0; fx.smoke(e.mesh.localToWorld(new THREE.Vector3(0, 24, -8))); }
+        if ((e.smoke += dt) > 0.3) { e.smoke = 0; const vel = new THREE.Vector3(Math.sin(sea.yaw) * sea.speed, 0, Math.cos(sea.yaw) * sea.speed); for (const st of e.stacks) fx.smoke(st.getWorldPosition(new THREE.Vector3()), vel); }
         if (salvo) fire(e, salvo);
       }
       if (!enemies.length && !won) {
