@@ -43,6 +43,45 @@ const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D
   return o;
 };
 const cyl = (r0: number, r1: number, h: number, n = 16, open = false) => new THREE.CylinderGeometry(r0, r1, h, n, 1, open);
+/** a rod from point p along direction d, length len: used for angled rangefinder arms and braces */
+const rod = (p: [number, number, number], d: [number, number, number], r0: number, r1: number, len: number, n = 10) => {
+  const g = new THREE.CylinderGeometry(r1, r0, len, n).translate(0, len / 2, 0);
+  const dir = new THREE.Vector3(...d).normalize();
+  g.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)).setPosition(p[0], p[1], p[2]));
+  return g;
+};
+
+/** closed convex solid from a set of 3D points: the 3D convex hull as a lathe-free flat-shaded geometry (Brute-force faces: every triple whose plane has all other points on one side). For 8 box corners this is exactly the 6 quads = 12 tris. */
+function convexHull(pts: V3[]): THREE.BufferGeometry {
+  const v = pts.map((p) => new THREE.Vector3(...p));
+  const pos: number[] = [];
+  const n = v.length;
+  const seen = new Set<string>();
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (let k = j + 1; k < n; k++) {
+    const a = v[i], b = v[j], c = v[k];
+    const nor = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    if (nor.lengthSq() < 1e-9) continue;
+    let side = 0, coplanar: number[] = [i, j, k];
+    for (let m = 0; m < n; m++) { if (m === i || m === j || m === k) continue; const d = nor.dot(new THREE.Vector3().subVectors(v[m], a)); if (Math.abs(d) < 1e-6) coplanar.push(m); else if (side === 0) side = Math.sign(d); else if (Math.sign(d) !== side) { side = 2; break; } }
+    if (side === 2) continue; // not a hull face
+    // outward normal points away from the interior: flip so the remaining points are on the negative side
+    if (side > 0) { nor.negate(); [coplanar[1], coplanar[2]] = [coplanar[2], coplanar[1]]; }
+    const key = coplanar.slice().sort((x, y) => x - y).join(',');
+    if (seen.has(key)) continue; seen.add(key);
+    // order the face vertices by angle around the face centroid in the plane and fan-triangulate
+    const ctr = new THREE.Vector3(); coplanar.forEach((m) => ctr.add(v[m])); ctr.multiplyScalar(1 / coplanar.length);
+    const ux = new THREE.Vector3().subVectors(v[coplanar[0]], ctr).normalize(), uy = new THREE.Vector3().crossVectors(nor.clone().normalize(), ux);
+    const ang = (m: number) => Math.atan2(new THREE.Vector3().subVectors(v[m], ctr).dot(uy), new THREE.Vector3().subVectors(v[m], ctr).dot(ux));
+    coplanar.sort((x, y) => ang(x) - ang(y));
+    for (let t = 1; t < coplanar.length - 1; t++) for (const m of [coplanar[0], coplanar[t], coplanar[t + 1]]) pos.push(v[m].x, v[m].y, v[m].z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  const cnt = pos.length / 3;
+  g.setAttribute('crown', new THREE.BufferAttribute(new Float32Array(cnt * 3), 3));
+  return g;
+}
 
 // ---- turret: barbette drum, sloped gun house from folded sheets, blast bags and tapered steel barrels.
 // Each class gets its own silhouette (house proportions, slope, roof slope, barrel spacing, blast bags), modelled loosely on the historical mounts:
@@ -79,6 +118,8 @@ interface TurretSpec {
   openBack?: boolean;
   /** number of roof scuttles */
   scuttles?: number;
+  /** roof fitting signature that identifies the class: yamato (long 15 m arms), bismarck (swept arms), kongo (cross-roof drum), cruiser (stub ears), type98 (dome drum), shield (vane) */
+  sig?: 'yamato' | 'bismarck' | 'kongo' | 'cruiser' | 'type98' | 'shield';
 }
 function turret(size: number, h: number, barrels: number, len: number, opt: TurretSpec = {}) {
   const root = new THREE.Group(), yaw = new THREE.Group(), pitch = new THREE.Group();
@@ -100,72 +141,105 @@ function turret(size: number, h: number, barrels: number, len: number, opt: Turr
 
   const bFL: V3 = [hw, y0, hd], bFR: V3 = [-hw, y0, hd], bRL: V3 = [-hw, y0, -hd], bRR: V3 = [hw, y0, -hd];
   const tFL: V3 = [tw, yRoofF, tdF], tFR: V3 = [-tw, yRoofF, tdF], tRL: V3 = [tw, yRoofR, tdR], tRR: V3 = [-tw, yRoofR, tdR];
-  const so: SheetOpt = { gap: 0.03, thick: 0.07, edge: 0.055, crown: 0.2 };
-  paint.push(sheet(houseMat, [bFL, bFR, tFR, tFL], [0, 0, 1], so));
-  // the side plates are only planar when the roof is level; with a dropped front edge or a raised rear edge each side is split into two flat sheets along the diagonal bR-tF
-  const sideWall = (bB: V3, bF: V3, tF: V3, tB: V3, out: [number, number, number]) => {
-    // planar when the top edge is parallel to the bottom edge (same rise toward the roof on both ends)
-    const sr = ((tB[1] - bB[1]) / (tB[2] - bB[2] || 1e-3)) - ((tF[1] - bF[1]) / (tF[2] - bF[2] || 1e-3));
-    if (Math.abs(tB[2] - bB[2]) < 1e-3 || Math.abs(tF[2] - bF[2]) < 1e-3 || Math.abs(sr) < 1e-3) { paint.push(sheet(houseMat, [bB, bF, tF, tB], out, so)); return; }
-    paint.push(sheet(houseMat, [bB, bF, tF], out, so));
-    paint.push(sheet(houseMat, [bB, tF, tB], out, so));
-  };
-  sideWall(bRL, bFL, tFL, tRL, [1, 0, 0]);
-  sideWall(bRR, bFR, tFR, tRR, [-1, 0, 0]);
-  if (!opt.openBack) paint.push(sheet(houseMat, [bRR, bRL, tRL, tRR], [0, 0, -1], so));
-  paint.push(sheet(houseMat, [tFL, tFR, tRR, tRL], [0, 1, 0], so));
+  // House shell is built as a closed convex solid: the hull of 8 corner points. Front wall, side walls, roof and back wall are all part of one triangulated hull, so roof slope, plan taper and armour thickness (solid, never paper-thin "no side armour") are always sealed, with no gaps at the corners.
+  const corners = [bFL, bFR, bRL, bRR, tFL, tFR, tRL, tRR];
+  mesh(convexHull(corners), houseMat, yaw);
 
-  // rounded roof (Mogami-style 155 and the Type 98 100mm have a curved roof shell)
+  // rounded roof (Mogami-style 155 and the Type 98 100mm have a curved roof shell): a bathtub dome sitting on the flat hull roof
   if (opt.dome) {
     const dh = h * opt.dome, r0 = (tdF - tdR) / 2;
-    // half-cylinder: rotateZ(π/2) lays its axis across the house (x) with the arc bulging up and the flat side down
     const dome = new THREE.CylinderGeometry(r0, r0, tw * 2, 14, 1, false, 0, Math.PI).rotateZ(Math.PI / 2);
     dome.scale(1, dh / r0, 1);
     dome.translate(0, Math.min(yRoofF, yRoofR) + 0.02, (tdF + tdR) / 2);
-    paint.push(sheet(houseMat, [tFL, tFR, tRR, tRL], [0, 1, 0], { ...so, thick: 0.06 }));
-    paint.push(withCrown(dome));
+    paint.push(dome);
   }
 
-  // rangefinder arms: cylinders reaching out over the rear roof corners (Bismarck 380 and Yamato 410 style), or stubby ears
-  if (opt.ears) for (const s of [-1, 1]) {
-    const er = opt.earR ?? 0.30 * (size / 8), ey = (opt.roofRise ?? 0) > 0.3 ? yRoofR - er * 0.4 : y0 + h * 0.9, ez = tdR + (hd + tdR) * 0.12;
-    const arm = new THREE.CylinderGeometry(er, er * 1.08, size * opt.ears, 12).rotateZ(Math.PI / 2).translate(s * (tw + size * opt.ears * 0.38), ey, ez);
-    paint.push(withCrown(arm));
-    // end cap ring of the rangefinder
-    paint.push(withCrown(new THREE.TorusGeometry(er * 0.95, 0.05, 6, 14).rotateY(Math.PI / 2).translate(s * (tw + size * opt.ears * 0.88), ey, ez)));
+  // ---- signature fittings: these are what tell the classes apart from a distance (arms, cupolas, roof drums, sights)
+  // roof height along z (linear between the rear and front roof edges)
+  const roofY = (z: number) => yRoofR + (yRoofF - yRoofR) * ((z - tdR) / Math.max(1e-3, tdF - tdR));
+  if (opt.sig === 'yamato') {
+    // 15 m rangefinder: two very long cylindrical arms reaching out past the house sides, with big end drums, braced to the roof
+    for (const s of [-1, 1]) {
+      const er = 0.33, armLen = 1.9, ey = yRoofR - er * 0.4, ez = tdR + (tdF - tdR) * 0.3;
+      paint.push(withCrown(rod([s * (tw - 0.3), ey, ez], [s, 0, 0], er, er, armLen, 16)));
+      paint.push(withCrown(rod([s * (tw + armLen - 0.28), ey, ez], [s, 0, 0], er * 1.32, er * 1.32, 0.2, 16)));
+      paint.push(withCrown(rod([s * (tw + armLen - 0.07), ey, ez], [s, 0, 0], er * 0.68, er * 0.68, 0.08, 12)));
+      paint.push(withCrown(new THREE.BoxGeometry(0.34, er * 2.1, 0.55).translate(s * (tw - 0.12), yRoofR + 0.02, ez)));
+    }
+    // big armoured control cupola on the rear roof with a flat cap and a periscope
+    paint.push(withCrown(cyl(0.52, 0.62, 0.78, 14).translate(-hw * 0.28, yRoofR + 0.39, tdR + 1.15)));
+    paint.push(withCrown(cyl(0.66, 0.66, 0.12, 14).translate(-hw * 0.28, yRoofR + 0.82, tdR + 1.15)));
+    paint.push(withCrown(cyl(0.1, 0.12, 0.3, 8).translate(-hw * 0.28 + 0.25, yRoofR + 1.0, tdR + 1.15)));
+    // shell hoist blisters low on both sides of the house
+    for (const s of [-1, 1]) paint.push(withCrown(new THREE.BoxGeometry(0.26, h * 0.34, hd * 0.7).translate(s * (hw + 0.05), y0 + h * 0.28, -hd * 0.15)));
+  } else if (opt.sig === 'bismarck') {
+    // swept rangefinder arms: cylinders angled outward and forward from the rear roof sides, with capped ends
+    for (const s of [-1, 1]) {
+      const a = 0.62, dir: [number, number, number] = [s * Math.cos(a), 0.05, Math.sin(a) * 1.0];
+      const p0: [number, number, number] = [s * (tw - 0.35), yRoofR + 0.08, tdR + 0.55];
+      paint.push(withCrown(rod(p0, dir, 0.25, 0.25, 1.7, 14)));
+      paint.push(withCrown(rod([p0[0] + dir[0] * 1.55, p0[1] + dir[1] * 1.55, p0[2] + dir[2] * 1.55], dir, 0.31, 0.31, 0.16, 14)));
+      paint.push(withCrown(new THREE.BoxGeometry(0.36, 0.5, 0.5).translate(s * (tw - 0.28), yRoofR + 0.1, tdR + 0.55)));
+    }
+    // domed cupola with a hatch lid
+    paint.push(withCrown(new THREE.SphereGeometry(0.42, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(hw * 0.26, yRoofR, (tdR + tdF) / 2 - 0.2)));
+    paint.push(withCrown(cyl(0.42, 0.46, 0.16, 14).translate(hw * 0.26, yRoofR + 0.06, (tdR + tdF) / 2 - 0.2)));
+  } else if (opt.sig === 'kongo') {
+    // single long rangefinder drum laid across the rear roof on two cradles, dark optics at both ends
+    const zr = tdR + 0.85, yr = roofY(zr) + 0.36;
+    paint.push(withCrown(cyl(0.28, 0.28, tw * 2 - 0.5, 14).rotateZ(Math.PI / 2).translate(0, yr, zr)));
+    for (const s of [-1, 1]) {
+      paint.push(withCrown(cyl(0.34, 0.34, 0.14, 14).rotateZ(Math.PI / 2).translate(s * (tw - 0.22), yr, zr)));
+      paint.push(withCrown(new THREE.BoxGeometry(0.28, 0.42, 0.46).translate(s * (tw - 0.6), yr - 0.28, zr)));
+    }
+    // small sighting hood at the front of the roof
+    paint.push(withCrown(new THREE.BoxGeometry(0.5, 0.3, 0.4).translate(-hw * 0.3, roofY(tdF - 0.3) + 0.15, tdF - 0.3)));
+  } else if (opt.sig === 'cruiser') {
+    // stubby rangefinder ears low on the rear sides, with dark lens ends, and a slim tower on the roof
+    for (const s of [-1, 1]) {
+      const ey = y0 + h * 0.78, ez = tdR + 0.4;
+      paint.push(withCrown(rod([s * (tw - 0.1), ey, ez], [s, 0, 0], 0.2, 0.23, 0.62, 12)));
+      paint.push(withCrown(rod([s * (tw + 0.6), ey, ez], [s, 0, 0], 0.25, 0.25, 0.08, 12)));
+    }
+    paint.push(withCrown(cyl(0.18, 0.24, 0.62, 10).translate(0, yRoofR + 0.31, tdR + (tdF - tdR) * 0.3)));
+    paint.push(withCrown(new THREE.BoxGeometry(0.5, 0.22, 0.36).translate(0, yRoofR + 0.68, tdR + (tdF - tdR) * 0.3)));
+  } else if (opt.sig === 'type98') {
+    // Type 98 twin: small rangefinder drum on top of the rounded roof, two dark optic windows at the front of the dome
+    const zr = (tdF + tdR) / 2 + 0.6, yr = roofY(zr) + h * (opt.dome ?? 0.45) * 0.86;
+    paint.push(withCrown(cyl(0.2, 0.2, 0.9, 12).rotateZ(Math.PI / 2).translate(0, yr + 0.16, zr)));
+    for (const s of [-1, 1]) darkG.push(withCrown(cyl(0.1, 0.1, 0.05, 10).rotateZ(Math.PI / 2).translate(s * 0.47, yr + 0.16, zr)));
+  } else if (opt.sig === 'shield') {
+    // destroyer-type single shield: a tall sighting vane on the roof and a hand-wheel post on the side
+    paint.push(withCrown(new THREE.BoxGeometry(0.16, 0.62, 0.3).translate(hw * 0.35, roofY((tdF + tdR) / 2) + 0.31, (tdF + tdR) / 2)));
+    for (const s of [-1, 1]) paint.push(withCrown(cyl(0.16, 0.16, 0.07, 10).rotateZ(Math.PI / 2).translate(s * (hw + 0.06), y0 + h * 0.55, -hd * 0.3)));
+  } else if (opt.ears) for (const s of [-1, 1]) {
+    // generic stub ears (kept for any mount without a designated signature)
+    const er = opt.earR ?? 0.28, ey = y0 + h * 0.88, ez = tdR + 0.4;
+    paint.push(withCrown(rod([s * (tw - 0.1), ey, ez], [s, 0, 0], er, er, size * opt.ears + 0.3, 12)));
+    paint.push(withCrown(rod([s * (tw + size * opt.ears + 0.1), ey, ez], [s, 0, 0], er * 1.12, er * 1.12, 0.1, 12)));
   }
-  // roof cupola / local control tower
-  if (opt.cupola) paint.push(withCrown(new THREE.CylinderGeometry(opt.cupola * 0.5, opt.cupola * 0.56, opt.cupola * 0.7, 10).translate(hw * 0.3, yRoofR + opt.cupola * 0.35, (tdF + tdR) / 2)));
-  // roof hatch
-  paint.push(withCrown(new THREE.BoxGeometry(size * 0.16, 0.12, size * 0.16).translate(hw * 0.22, Math.max(yRoofF, yRoofR) + 0.07, (tdF + tdR) / 2 - size * 0.04)));
-  // roof scuttles (small raised ventilator caps along the roof)
+  // roof hatch and scuttles (all classes)
+  paint.push(withCrown(new THREE.BoxGeometry(size * 0.14, 0.1, size * 0.14).translate(hw * 0.18, roofY((tdF + tdR) / 2 - size * 0.05) + 0.05, (tdF + tdR) / 2 - size * 0.05)));
   for (let i = 0; i < (opt.scuttles ?? 0); i++) {
     const z = tdR + ((i + 0.5) / (opt.scuttles ?? 1)) * (tdF - tdR);
-    const yy = yRoofR + (yRoofF - yRoofR) * ((z - tdR) / (tdF - tdR));
-    paint.push(withCrown(new THREE.CylinderGeometry(size * 0.05, size * 0.06, 0.12, 8).translate((i % 2 ? 1 : -1) * hw * 0.45, yy + 0.06, z)));
+    paint.push(withCrown(cyl(size * 0.045, size * 0.055, 0.14, 8).translate((i % 2 ? 1 : -1) * hw * 0.4, roofY(z) + 0.07, z)));
   }
-  // small fittings: a stiffener rib on each side, a sighting hood with a dark glass front on the roof, a ladder up the side
+  // stiffening ribs low on each side (armour plate joints) and ladder rungs on the rear quarter
   for (const s of [-1, 1]) {
-    const rz = (tdR + tdF) / 2 - hd * 0.1, ry = (y0 + Math.min(yRoofF, yRoofR)) / 2;
-    paint.push(withCrown(new THREE.BoxGeometry(0.09, (Math.min(yRoofF, yRoofR) - y0) * 0.72, 0.22).translate(s * (hw - 0.03), ry, rz)));
-    // ladder rungs on the rear quarter of the side
-    for (let i = 0; i < 4; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.07, 0.05, 0.36).translate(s * (hw + 0.06), y0 + 0.35 + i * 0.42, tdR - (tdR + hd) * 0.35)));
+    paint.push(withCrown(new THREE.BoxGeometry(0.08, h * 0.62, 0.18).translate(s * (hw - 0.02), y0 + h * 0.34, -hd * 0.2)));
+    paint.push(withCrown(new THREE.BoxGeometry(0.08, 0.12, hd * 0.9).translate(s * (hw - 0.02), y0 + h * 0.22, 0)));
+    for (let i = 0; i < 4; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.07, 0.05, 0.34).translate(s * (hw + 0.05), y0 + 0.3 + i * 0.4, tdR - (tdR + hd) * 0.3)));
   }
-  // roof sighting hood (periscope box) with a dark slot facing forward
+  // sighting hood (periscope box) sits on the front roof edge, off-centre
   {
-    const hy = Math.max(yRoofF, yRoofR), hz = (tdF + tdR) / 2 + (tdF - tdR) * 0.22;
-    paint.push(withCrown(new THREE.BoxGeometry(0.42, 0.34, 0.5).translate(-hw * 0.34, hy + 0.17, hz)));
-    darkG.push(withCrown(new THREE.BoxGeometry(0.3, 0.16, 0.06).translate(-hw * 0.34, hy + 0.2, hz + 0.26)));
+    const hz = tdF - 0.55, hy = roofY(hz);
+    paint.push(withCrown(new THREE.BoxGeometry(0.4, 0.3, 0.44).translate(-hw * 0.32, hy + 0.15, hz)));
+    darkG.push(withCrown(new THREE.BoxGeometry(0.28, 0.14, 0.05).translate(-hw * 0.32, hy + 0.18, hz + 0.23)));
   }
   mesh(mergeGeos(paint), houseMat, yaw);
   if (darkG.length) mesh(mergeGeos(darkG), MAT.dark, yaw);
 
-  // dark inner body just behind the sheets so the joints look into darkness (kept well inside the walls so tilted plates never expose it)
-  const cc = (p: V3): V3 => [p[0] * 0.82, p[1], (hd + tdR) / 2 + (p[2] - (hd + tdR) / 2) * 0.82];
-  const inner = prism([bFL, bFR, bRL, bRR].map(cc).map((p) => [p[0], p[1] + 0.05, p[2]] as V3), [tFL, tFR, tRL, tRR].map((p) => { const q = cc(p); return [q[0], q[1] - 0.14, q[2]] as V3; }));
-  mesh(inner, MAT.black, yaw);
-
-  // gun ports: one dark slot on the sloped front plate behind all barrels
+  // gun ports: one dark slot on the sloped front plate behind all barrels (sits 4 cm proud of the closed front wall)
   const spread = opt.spread ?? 0.22;
   const br = Math.max(0.10, (opt.br ?? 0.055) * size);
   const lenR = len * (opt.lenK ?? 1);
@@ -478,13 +552,13 @@ function bofors40() {
 
 export function createPartMesh(type: PartType): THREE.Group {
   switch (type) {
-    case 'turret_twin_203': return turret(7, 2.4, 2, 6, { drum: 0.46, taperF: 0.13, taperR: 0.2, faceDrop: 0.1, spread: 0.27, br: 0.05, ears: 0.09, earR: 0.2, bag: 1.0, scuttles: 2 });
-    case 'turret_triple_380': return turret(8, 3.2, 3, 9, { hw: 0.42, hd: 0.40, taperF: 0.08, taperR: 0.18, faceDrop: 0.38, spread: 0.21, br: 0.055, ears: 0.16, earR: 0.26, muzzle: 1, cupola: 0.5, bag: 0.9 });
-    case 'sec_gun_127': return turret(3.6, 1.6, 1, 3, { house: MAT.grey, drum: 0.5, drumH: 0.5, hw: 0.48, hd: 0.46, taperF: 0.2, taperR: 0.22, spread: 0, br: 0.055, bag: 0.9 });
-    case 'turret_triple_410': return turret(8.4, 3.6, 3, 10.5, { hw: 0.42, hd: 0.42, taperF: 0.05, taperR: 0.06, faceDrop: 0.6, spread: 0.24, br: 0.06, ears: 0.2, earR: 0.3, cupola: 0.6, bag: 1.1 });
-    case 'turret_twin_356': return turret(7.8, 3, 2, 8.5, { hd: 0.5, taperF: 0.1, taperR: 0.1, roofRise: 0.35, spread: 0.33, br: 0.055, ears: 0.1, earR: 0.22, scuttles: 3 });
+    case 'turret_twin_203': return turret(7, 2.4, 2, 6, { drum: 0.46, taperF: 0.13, taperR: 0.2, faceDrop: 0.1, spread: 0.27, br: 0.05, ears: 0.09, sig: 'cruiser', scuttles: 2 });
+    case 'turret_triple_380': return turret(8, 3.2, 3, 9, { hw: 0.42, hd: 0.40, taperF: 0.08, taperR: 0.18, faceDrop: 0.38, spread: 0.21, br: 0.055, muzzle: 1, sig: 'bismarck', bag: 0.9 });
+    case 'sec_gun_127': return turret(3.6, 1.6, 1, 3, { house: MAT.grey, drum: 0.5, drumH: 0.5, hw: 0.48, hd: 0.46, taperF: 0.2, taperR: 0.22, spread: 0, br: 0.055, sig: 'shield', bag: 0.9 });
+    case 'turret_triple_410': return turret(8.4, 3.6, 3, 10.5, { hw: 0.42, hd: 0.42, taperF: 0.05, taperR: 0.06, faceDrop: 0.6, spread: 0.24, br: 0.06, sig: 'yamato', bag: 1.1 });
+    case 'turret_twin_356': return turret(7.8, 3, 2, 8.5, { hd: 0.5, taperF: 0.1, taperR: 0.1, roofRise: 0.35, spread: 0.33, br: 0.055, sig: 'kongo', scuttles: 3 });
     case 'turret_triple_155': return turret(6, 2.2, 3, 5, { taperF: 0.05, taperR: 0.12, dome: 0.35, spread: 0.2, br: 0.045, bag: 0.7 });
-    case 'turret_twin_100': return turret(3.4, 1.4, 2, 2.8, { drum: 0.5, drumH: 0.35, taperF: 0.06, taperR: 0.1, dome: 0.45, spread: 0.24, br: 0.06, bag: 0.6 });
+    case 'turret_twin_100': return turret(3.4, 1.4, 2, 2.8, { drum: 0.5, drumH: 0.35, taperF: 0.06, taperR: 0.1, dome: 0.45, spread: 0.24, br: 0.06, sig: 'type98', bag: 0.6 });
     case 'aa_40mm': return bofors40();
     case 'torpedo_quad': return torpedoMount(4, 7);
     case 'bridge_armored': return bridge(true);
