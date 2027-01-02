@@ -11,7 +11,9 @@ import { watchDeviceMode } from './ui/deviceMode';
 import { STEEL } from './render/partMeshes';
 import { createWake } from './render/wake';
 import { createGulls } from './render/birds';
-import { loadIslandKit, tickFoam } from './render/island';
+import { loadIslandKit, setFoamLight, tickFoam } from './render/island';
+import { WEATHER } from './render/weather';
+import { createWeatherPicker } from './ui/weatherPicker';
 import { tickFlags } from './render/hullBuilder';
 // @ts-ignore
 import { Spray } from '../kit/look.js';
@@ -22,26 +24,11 @@ async function boot() {
   watchDeviceMode();
   const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
   const q = detectQuality();
-  const { renderer, scene, camera, controls, sun, look } = await createScene(canvas, q);
+  const { renderer, scene, camera, controls, sun, look, weather } = await createScene(canvas, q);
   if (matchMedia('(pointer: fine)').matches)
     controls.mouseButtons = { LEFT: -1 as THREE.MOUSE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
 
   const ocean = createOcean(q.oceanSegments, sun, scene.background as THREE.Texture);
-  ocean.uniforms.uSkyRot.value = (sun.turn || 0) / (2 * Math.PI);
-  ocean.uniforms.uSkyI.value = scene.backgroundIntensity * 0.78;
-  ocean.uniforms.uEnvI.value = scene.environmentIntensity * 0.66; // the sea keeps its own exposure while the ship takes more sky light
-  ocean.uniforms.uSunPow.value = 3.0; // the sea keeps its own exposure while the lamp is strong enough to light the ship
-  ocean.uniforms.uSunDir.value.copy(sun.dir);
-  ocean.uniforms.uSunCol.value.copy(sun.color);
-  // average colour of the upper sky: the diffuse light the water body and foam take
-  {
-    const t = scene.background as THREE.DataTexture, img = t.image as { data: ArrayLike<number>; width: number; height: number };
-    const half = t.type === THREE.HalfFloatType, v = (i: number) => Math.min(8, half ? THREE.DataUtils.fromHalfFloat(img.data[i]) : img.data[i]);
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let y = 0; y < img.height * 0.5; y += 4) for (let x = 0; x < img.width; x += 8) { const i = (y * img.width + x) * 4; r += v(i); g += v(i + 1); b += v(i + 2); n++; }
-    ocean.uniforms.uSkyAvg.value.setRGB(r / n, g / n, b / n);
-  }
-
   const ship = new ShipEntity();
   scene.add(ocean.mesh, ship);
   const spray = new Spray(scene, { max: q.sprayMax, color: '#dce8ee', sun, size: 2.6 });
@@ -49,6 +36,24 @@ async function boot() {
   const fx = createFx(scene, q.maxParticles, sun, { puffs: q.maxParticles });
   fx.attachSpray(spray);
   const gulls = createGulls(scene, 14, sun);
+  // everything that keeps its own copy of the light is told when the weather changes (looks only: no game value depends on it)
+  weather.onChange(() => {
+    const w = WEATHER[weather.id], u = ocean.uniforms;
+    u.tSky.value = scene.background as THREE.Texture; u.tRing.value = sun.ring;
+    u.uSkyRot.value = (sun.turn || 0) / (2 * Math.PI);
+    u.uSkyI.value = scene.backgroundIntensity * 0.78;
+    u.uEnvI.value = scene.environmentIntensity * 0.66; // the sea keeps its own exposure while the ship takes more sky light
+    u.uSunPow.value = w.seaSun;
+    u.uSunDir.value.copy(sun.dir); u.uSunCol.value.copy(sun.color);
+    u.uSkyAvg.value.copy(weather.skyAvg);
+    u.uDeep.value.set(w.deep); u.uCrest.value.set(w.crest);
+    fx.setLight(sun, w.lit);
+    gulls.setLight(sun, w.lit);
+    setFoamLight(w.lit);
+    spray.m.uniforms.uC.value.set('#dce8ee').multiplyScalar(w.lit);
+    spray.m.uniforms.uL.value.copy(sun.color).multiplyScalar(Math.min(1.1, sun.intensity * 0.3));
+  });
+  createWeatherPicker(weather);
   const mirror = new Mirror(renderer, scene, ship, { size: 128, height: 14 });
   mirror.use(STEEL);
   const islandKit = await loadIslandKit();
@@ -109,7 +114,7 @@ async function boot() {
     measure(dt);
   });
 
-  (window as any).game = { ship, look, sun, scene, camera, renderer, ocean, sail, drydock, gulls, spray, wake, fx, controls };
+  (window as any).game = { ship, look, sun, scene, camera, renderer, ocean, sail, drydock, gulls, spray, wake, fx, controls, weather };
 }
 
 void boot();
