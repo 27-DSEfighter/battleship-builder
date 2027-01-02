@@ -63,6 +63,7 @@ function foamRing(rIn: number, rOut: number, seg = 72) {
   return m;
 }
 
+export const setFoamLight = (k: number) => { foamMat.uniforms.uLit.value.setRGB(0.75 * k, 0.8 * k, 0.84 * k); };
 export const tickFoam = (t: number) => { foamT.value = t; };
 
 /** one island: sand spit, rock mound broken up by rock(), scanned cliffs and boulders half sunk, foam and wet dark rock at the foot */

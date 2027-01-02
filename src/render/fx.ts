@@ -30,7 +30,7 @@ function puffTexture(n = 256) {
 
 /** instanced billboards for smoke and foam: each one is a noise puff, lit from the sun side, that grows, drifts and fades */
 class Puffs {
-  n: number; i = 0; p: Float32Array; v: Float32Array; d: Float32Array; c: Float32Array; g: Float32Array; o: THREE.Mesh;
+  n: number; i = 0; p: Float32Array; v: Float32Array; d: Float32Array; c: Float32Array; g: Float32Array; o: THREE.Mesh; u: Record<string, THREE.IUniform>;
   constructor(scene: THREE.Scene, max: number, sun: any) {
     this.n = max;
     this.p = new Float32Array(max * 3); this.v = new Float32Array(max * 3);
@@ -66,6 +66,7 @@ class Puffs {
           gl_FragColor = vec4(col, a);
         }`,
     });
+    this.u = m.uniforms;
     this.o = new THREE.Mesh(geo, m);
     this.o.frustumCulled = false; this.o.renderOrder = 6;
     scene.add(this.o);
@@ -98,12 +99,13 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
   x.fillStyle = grad; x.fillRect(0, 0, 64, 64);
   const map = new THREE.CanvasTexture(c);
   const pool: P[] = [];
-  let next = 0, shake = 0;
+  let next = 0, shake = 0, lit = 1; // lit = daylight on effects that carry their own colour (weather)
   limit = Math.max(80, limit); // 品質設定決定精靈池大小（低階機上限下調）
   const colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 10, 1, true).translate(0, 0.5, 0);
   let columns: { m: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>; life: number; k: number }[] = [];
   function column(p: THREE.Vector3, k: number, y: number) {
     const m = new THREE.Mesh(colGeo, new THREE.MeshBasicMaterial({ color: '#dfe9ee', transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.8 }));
+    m.material.color.multiplyScalar(lit);
     m.position.set(p.x, y, p.z);
     m.renderOrder = 3;
     scene.add(m);
@@ -128,9 +130,9 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
   })();
   const ringMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { uO: { value: 0.9 }, uT: { value: 0 } },
+    uniforms: { uO: { value: 0.9 }, uT: { value: 0 }, uLit: { value: 1 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `uniform float uO, uT; varying vec2 vUv;
+    fragmentShader: `uniform float uO, uT, uLit; varying vec2 vUv;
       float h(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
       void main(){
@@ -138,7 +140,7 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
         float band = smoothstep(0.0, .22, vUv.y) * smoothstep(1.0, .55, vUv.y);
         float a = band * (0.35 + 0.65 * f) * uO;
         if (a < .004) discard;
-        gl_FragColor = vec4(vec3(.86, .90, .92) * (0.82 + 0.2 * f), a * 0.55);
+        gl_FragColor = vec4(vec3(.86, .90, .92) * uLit * (0.82 + 0.2 * f), a * 0.55);
       }`,
   });
   type Ring = { m: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; life: number; k: number };
@@ -148,6 +150,7 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
     m.position.set(p.x, y + 0.06, p.z);
     m.renderOrder = 3;
     m.scale.setScalar(4.5 * k);
+    m.material.uniforms.uLit.value = lit;
     m.visible = true;
     scene.add(m);
     rings.push({ m, life: 2.6, k });
@@ -168,6 +171,7 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
       }
       next = (next + 1) % limit;
       p.s.material.color.set(color);
+      if (!glow) p.s.material.color.multiplyScalar(lit);
       p.s.material.blending = glow ? THREE.AdditiveBlending : THREE.NormalBlending;
       p.s.position.copy(pos);
       p.v.set((Math.random() - 0.5) * spread, up * (0.5 + Math.random()), (Math.random() - 0.5) * spread);
@@ -179,6 +183,13 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
   const tmp = new THREE.Vector3();
   const foam: [number, number, number] = [0.80, 0.86, 0.88], smokeC: [number, number, number] = [0.20, 0.20, 0.21];
   return {
+    /** new weather: smoke, water columns and foam take the new sun and daylight */
+    setLight(s: any, k: number) {
+      lit = k;
+      puffs.u.uS.value.copy(s.dir).normalize();
+      puffs.u.uC.value.copy(s.color).multiplyScalar(s.intensity * 0.42);
+      puffs.u.uAmb.value.setRGB(0.20 * k, 0.24 * k, 0.30 * k);
+    },
     attachSpray(s: typeof spray) { spray = s; },
     /** funnel smoke: one puff per call; vel = the ship's velocity so the plume is left behind */
     smoke: (p: THREE.Vector3, vel?: THREE.Vector3) => {

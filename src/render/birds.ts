@@ -99,6 +99,7 @@ export function createGulls(scene: THREE.Scene, count: number, sun: any) {
       });
       im.instanceMatrix.needsUpdate = true;
     },
+    setLight(s: any, k: number) { uni.uS.value.copy(s.dir).normalize(); uni.uC.value.copy(s.color).multiplyScalar(s.intensity * 0.55); uni.uAmb.value.setRGB(0.30 * k, 0.36 * k, 0.44 * k); },
     setCount(n: number) { im.count = Math.max(0, Math.min(count, n)); },
   };
 }
