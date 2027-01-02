@@ -81,6 +81,9 @@ export function createSail(
 
   const battle = createBattle(scene, fx, env.islandKit ?? null);
   let funnels: THREE.Vector3[] = [], accuracy = 1, smokeTimer = 0;
+  const propellers: THREE.Object3D[] = [];
+  /** degrees per second of the screws at full speed: a fixed pitch screw turns with shaft speed, so spin follows the ship's speed */
+  const PROP_SPIN_FULL = 520;
   let hp = 0;
   function restart() {
     hp = Math.round(stats.displacement / 8); // 耐久隨排水量
@@ -125,6 +128,8 @@ export function createSail(
     hud.setRange(range);
     accuracy = bp.parts.some((p) => p.type === 'radar_mast') ? 0.6 : 1;
     funnels = bp.parts.filter((p) => CATALOG[p.type].powerMW).map((p) => new THREE.Vector3(p.gx * 4, bp.hull.height + 12, p.gz * 4));
+    propellers.length = 0;
+    ship.traverse((o) => { if (o.name === 'propeller') propellers.push(o); });
     restart();
   }
 
@@ -271,6 +276,11 @@ export function createSail(
         pitchDir: sinkPitchDirection, heelDir: sinkHeelDirection, pitchBias: recordedPitchBias, heelBias: recordedHeelBias, cause: floodCause };
       const { flood, turn, y } = stepShip(sea, stats, hull, throttle, rudder, dt);
       ({ speed, yaw, roll, water, sink, sinkPitch, sinkHeel, capsized, foundering } = sea);
+      // propellers turn with shaft speed (follows actual ship speed, so they stop when the ship is stopped or sinking)
+      if (propellers.length && !capsized && !foundering) {
+        const spin = (speed / Math.max(0.1, stats.maxSpeedMs)) * PROP_SPIN_FULL * dt;
+        for (const pr of propellers) pr.rotation.z += spin;
+      }
       sinkPitchDirection = sea.pitchDir; sinkHeelDirection = sea.heelDir;
       recordedPitchBias = sea.pitchBias; recordedHeelBias = sea.heelBias; floodCause = sea.cause;
       const before = ship.position.clone();
