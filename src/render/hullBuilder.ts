@@ -30,7 +30,7 @@ const deckHook = {
 const upperMat = paint( { metres: 2.8, local: true, tint: '#d4e0e7', rough: .46, bump: 1.0, vary: .28, key: 'hullUpper', uniforms: U, hook: hullHook });
 const bandMat = paint( { metres: 1.9, local: true, tint: '#1a1e21', rough: .5, bump: 1.0, vary: .3, key: 'hullBand', uniforms: U });
 const bottomMat = paint( { metres: 2.3, local: true, tint: '#7a342b', rough: .7, bump: 1.0, vary: .3, key: 'hullBottom', uniforms: U });
-const deckMat = surface('wood_floor_worn', { metres: 2.6, local: true, tint: '#f8efdb', rough: .17, bump: 1.0, vary: .3, key: 'hullDeck', hook: deckHook });
+const deckMat = surface('wood_floor_worn', { metres: 2.6, local: true, tint: '#cdb99c', rough: .42, bump: 1.0, vary: .3, key: 'hullDeck', hook: deckHook });
 const gridMat = new THREE.LineBasicMaterial({ color: '#2c251c', transparent: true, opacity: .5 });
 const railMat = new THREE.MeshStandardMaterial({ color: '#3d4348', roughness: .6, metalness: .55 });
 const wireMat = new THREE.LineBasicMaterial({ color: '#262a2e', transparent: true, opacity: .5 });
@@ -172,48 +172,43 @@ export function buildHull(hull: HullParams, draft: number): THREE.Group {
   return g;
 }
 
-/** 水下：舵、兩軸、四葉螺旋槳、艉材 */
+/** 水下：舵、兩軸、四葉螺旋槳、艉材（全部收在艉板後方、水線以下，不突出船型） */
 function underwaterGear(hull: HullParams, H: number, draft: number): THREE.Group {
   const g = new THREE.Group();
   const L = hull.length, half = L / 2;
-  const yS = Math.max(0.5, Math.min(H - 0.3, draft + 0.3)), yP = Math.max(0.45, yS - 0.35);
-  // rudder with stock
+  const yP = Math.max(0.35, draft - 0.55); // propeller shaft line, just below the waterline
+  // rudder blade behind the transom
   {
-    const r = new THREE.Group();
-    const blade = new THREE.BoxGeometry(0.32, H * 0.62, L * 0.055);
-    blade.translate(0, 0, 0);
-    const m = new THREE.Mesh(blade, bottomMat);
-    m.position.set(0, yS, -half + 1.0);
-    const stock = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, H * 0.9, 8), railMat);
-    stock.position.set(0, H * 0.45 + 0.1, -half + 0.35);
-    r.add(m, stock);
-    r.children.forEach((c) => { c.castShadow = true; });
-    g.add(r);
+    const rh = Math.min(2.4, H * 0.42);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.26, rh, 0.9), bottomMat);
+    blade.position.set(0, yP - rh * 0.45, -half - 0.55);
+    const stock = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, rh * 0.7, 8), railMat);
+    stock.position.set(0, yP + rh * 0.1, -half - 0.1);
+    g.add(blade, stock);
   }
-  // shafts + propellers (each shaft exits through a strut bracket)
+  // shafts + propellers, tucked tight behind the transom
   for (const s of [-1, 1]) {
-    const x = s * Math.min(4.2, hull.beam * 0.13);
-    const zStern = -half + 1.2, zShaft = -half + 1.4, zProp = -half + 0.35;
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, L * 0.3, 8).rotateX(Math.PI / 2), railMat);
-    shaft.position.set(x, yS + 0.05, zShaft - L * 0.1);
+    const x = s * Math.min(3.4, hull.beam * 0.11);
+    const zHub = -half - 0.75;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.9, 8).rotateX(Math.PI / 2), railMat);
+    shaft.position.set(x, yP, zHub + 0.35);
     g.add(shaft);
-    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.4, 0.9), railMat);
-    strut.position.set(x, yS + 0.55, zStern - 0.6);
+    const strut = new THREE.Mesh(new THREE.BoxGeometry(0.16, Math.max(0.5, yP * 0.55), 0.5), railMat);
+    strut.position.set(x, yP + Math.max(0.25, yP * 0.24), -half - 0.3);
     g.add(strut);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.2, 0.9, 10).rotateX(Math.PI / 2), propMat);
-    hub.position.set(x, yP, zProp);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.6, 10).rotateX(Math.PI / 2), propMat);
+    hub.position.set(x, yP, zHub);
     g.add(hub);
-    const bladeGeo = new THREE.BoxGeometry(0.16, 2.3, 0.56);
-    bladeGeo.translate(0, 1.15, 0);
+    const bladeGeo = new THREE.BoxGeometry(0.12, 1.5, 0.42);
+    bladeGeo.translate(0, 0.75, 0);
     for (let k = 0; k < 4; k++) {
       const b = new THREE.Mesh(bladeGeo, propMat);
-      b.position.set(x, yP, zProp - 0.05);
+      b.position.set(x, yP, zHub - 0.1);
       b.rotation.set(0, 0, (k * Math.PI) / 2 + 0.35);
-      b.scale.set(1, 1, 0.75);
+      b.scale.set(1, 1, 0.7);
       g.add(b);
     }
   }
-  // wake foam at the stern waterline (hidden by the wake ribbon once the ship is under way; visible while moored)
   g.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
 }
@@ -250,9 +245,10 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
   wg.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
   g.add(new THREE.LineSegments(wg, wireMat));
 
-  // ---- portholes along the upper hull side
+  // ---- portholes along the upper hull side (none in the forepeak, where the anchors sit)
   const ports: [number, number, number][] = [];
   for (let zz = -half + 4; zz <= half - 4; zz += 3.4) {
+    if (zz > half - 13) continue;
     const y = deckY(zz) - 1.0;
     if (y < draft + 0.7) continue;
     const w = wAt(y, zz);
@@ -267,22 +263,23 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     g.add(gi, ri);
   }
 
-  // ---- anchors: stock, shank and two flukes seated against the bow plating
+  // ---- anchors: a compact stockless anchor seated on the bow plating, with its hawse pipe just above
   for (const s of [-1, 1]) {
-    const zz = half - 5.0, y = Math.max(draft + 1.6, deckY(half - 5.0) - 1.7);
-    const x = wAt(y, zz) + 0.12;
+    const zz = half - 7.5, y = Math.max(draft + 1.5, deckY(half - 7.5) - 1.5);
+    const x = wAt(y, zz) + 0.1;
     const a = new THREE.Group();
-    const shank = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.9, 0.34), blackMat); shank.position.y = 0.15;
-    const stock = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.9, 8).rotateX(Math.PI / 2), blackMat); stock.position.y = 1.05;
-    const fluke = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.75, 0.72), blackMat); fluke.position.set(0, -0.95, 0); fluke.rotation.x = 0.32;
-    a.add(shank, stock, fluke);
+    const shank = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 0.26), blackMat); shank.position.y = 0.0;
+    const crown = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), blackMat); crown.position.y = -0.62; crown.scale.set(0.55, 1, 1.05);
+    const flukeL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 0.42), blackMat); flukeL.position.set(0, -0.42, -0.3); flukeL.rotation.x = 0.45;
+    const flukeR = flukeL.clone(); flukeR.position.z = 0.3; flukeR.rotation.x = -0.45;
+    a.add(shank, crown, flukeL, flukeR);
     a.position.set(s * x, y, zz);
-    a.rotation.y = s * -0.2;
     a.traverse((c) => { c.castShadow = true; });
     g.add(a);
-    // hawse pipe (dark opening) just above the anchor
-    const hw = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.1, 14).rotateZ(Math.PI / 2), blackMat);
-    hw.position.set(s * (wAt(deckY(zz) - 0.7, zz) + 0.03), deckY(zz) - 0.75, zz + 0.9);
+    // hawse pipe (dark opening) above the anchor
+    const hy = deckY(zz) - 0.65;
+    const hw = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.1, 14).rotateZ(Math.PI / 2), blackMat);
+    hw.position.set(s * (wAt(hy, zz) + 0.03), hy, zz + 0.4);
     g.add(hw);
   }
 
@@ -341,37 +338,28 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     g.add(im2);
   }
 
-  // ---- ships' boats on davits, amidships on both sides (procedural: open shell, gunwale, thwarts, two davits)
+  // ---- lifeboats lashed to the deck edge (open shell, gunwale, thwarts, two grab lines); kept narrow so they never read as wings
   {
-    const boatLen = Math.min(9.5, L * 0.085), boatBeam = boatLen * 0.34, boatH = boatLen * 0.22;
-    // open half-cylinder: axis along Z, flat side up; inside faces visible (back side)
-    const shellGeo = new THREE.CylinderGeometry(boatBeam * 0.5, boatBeam * 0.42, boatLen, 14, 1, true, 0, Math.PI);
+    const boatLen = Math.min(7.5, L * 0.06), boatBeam = boatLen * 0.3, boatH = boatLen * 0.16;
+    // open half-cylinder: axis along Z, flat side up
+    const shellGeo = new THREE.CylinderGeometry(boatBeam * 0.5, boatBeam * 0.4, boatLen, 14, 1, true, 0, Math.PI);
     shellGeo.rotateZ(Math.PI / 2); shellGeo.rotateX(Math.PI / 2); shellGeo.scale(1, 0.62, 1);
-    const gunwaleGeo = new THREE.BoxGeometry(0.1, 0.12, boatLen).translate(0, boatBeam * 0.31, 0);
-    const thwartGeo = new THREE.BoxGeometry(boatBeam * 0.86, 0.08, 0.3);
-    const davitGeo = new THREE.TorusGeometry(boatBeam * 0.62, 0.085, 5, 10, Math.PI * 0.55);
+    const gunwaleGeo = new THREE.BoxGeometry(0.08, 0.1, boatLen).translate(0, boatBeam * 0.31, 0);
+    const thwartGeo = new THREE.BoxGeometry(boatBeam * 0.82, 0.07, 0.26);
+    const blockGeo = new THREE.BoxGeometry(boatBeam * 0.7, 0.22, 0.5);
+    const shellMat = canvasMat.clone(); shellMat.side = THREE.DoubleSide;
     for (const s of [-1, 1]) {
-      const zz = -half + L * 0.2;
+      const zz = -half + L * 0.16;
       if (hb(zz) < boatLen * 0.45) continue;
       const boat = new THREE.Group();
-      const shellMat = canvasMat.clone(); shellMat.side = THREE.DoubleSide;
       const shell = new THREE.Mesh(shellGeo, shellMat);
-      shell.position.y = boatH * 0.3;
+      shell.position.y = boatH * 0.35;
       boat.add(shell);
-      for (const sx of [-1, 1]) boat.add(new THREE.Mesh(gunwaleGeo, woodMat).translateX(sx * boatBeam * 0.48).translateY(boatH * 0.42));
-      for (const dz of [-boatLen * 0.28, 0, boatLen * 0.28]) boat.add(new THREE.Mesh(thwartGeo, woodMat).translateZ(dz).translateY(boatH * 0.1));
-      // davits: two arcs on the inboard side, curving out over the boat
-      for (const dz of [-boatLen * 0.32, boatLen * 0.32]) {
-        const arm = new THREE.Mesh(davitGeo, railMat);
-        arm.position.set(-s * boatBeam * 0.2, boatH * 0.45, dz);
-        arm.rotation.set(0, s > 0 ? Math.PI / 2 : -Math.PI / 2, s > 0 ? -Math.PI * 0.45 : Math.PI * 0.45);
-        // torus arc centre maps to a point inboard of the gunwale; lift its base to deck level
-        arm.position.y = boatH * 0.2 - boatBeam * 0.05;
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.6, 6), railMat);
-        post.position.set(-s * boatBeam * 0.2, -boatH * 0.35, dz);
-        boat.add(arm, post);
-      }
-      boat.position.set(s * (hb(zz) - boatBeam * 0.95), deckY(zz) + boatH * 0.55 + 0.35, zz);
+      for (const sx of [-1, 1]) boat.add(new THREE.Mesh(gunwaleGeo, woodMat).translateX(sx * boatBeam * 0.48).translateY(boatH * 0.46));
+      for (const dz of [-boatLen * 0.28, 0, boatLen * 0.28]) boat.add(new THREE.Mesh(thwartGeo, woodMat).translateZ(dz).translateY(boatH * 0.22));
+      // keel blocks the boat is chocked on
+      for (const dz of [-boatLen * 0.3, boatLen * 0.3]) boat.add(new THREE.Mesh(blockGeo, woodMat).translateZ(dz).translateY(-boatH * 0.32));
+      boat.position.set(s * (hb(zz) - boatBeam * 0.72), deckY(zz) + boatH * 0.42 + 0.08, zz);
       boat.traverse((c) => { if (c instanceof THREE.Mesh) { c.castShadow = true; c.receiveShadow = true; } });
       g.add(boat);
     }

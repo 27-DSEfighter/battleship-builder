@@ -143,19 +143,18 @@ void main() {
     float halfB = B * 0.5 * sqrt(max(0.0, 1.0 - u * u)) * (u < 0.0 ? 1.0 : 1.0);
     // distance from the waterline hull line (approximate: elliptical plan curve)
     float dHull = abs(lp.x) - halfB * 0.92;
-    // hull-side band: foam hugging the hull, strongest just aft of the stem and around the propellers
-    float sideBand = smoothstep(1.6 * sp + 0.5, 0.0, dHull);
-    float bow = smoothstep(L * 0.5 + 1.5 + 5.0 * sp, L * 0.5 - 3.0, lp.y) * smoothstep(L * 0.5 - 12.0, L * 0.5 - 1.0, lp.y);
-    float bowW = bow * smoothstep(6.0 * sp + 1.0, 0.0, dHull) * 1.15;
-    // Kelso wake: the divergent V-wave from the stem, opening astern at ~19 degrees
+    // hull-side band: thin foam hugging the hull only when the ship is making way
+    float sideBand = smoothstep(0.9 * sp + 0.25, 0.0, dHull) * smoothstep(0.02, 0.25, sp);
+    float bow = smoothstep(L * 0.5 + 1.2 + 4.0 * sp, L * 0.5 - 2.0, lp.y) * smoothstep(L * 0.5 - 12.0, L * 0.5 - 1.0, lp.y);
+    float bowW = bow * smoothstep(4.0 * sp + 0.6, 0.0, dHull);
+    // Kelvin wake: the narrow divergent V-wave from the stem, opening astern at ~19 degrees
     float aft = (L * 0.5 - lp.y);
-    float vW = smoothstep(1.4 + 2.2 * sp, 0.0, abs(abs(lp.x) - aft * 0.34)) * smoothstep(0.0, 14.0, aft) * smoothstep(L * 1.15, L * 0.35, aft) * (0.35 + 0.65 * sp);
-    float prop = smoothstep(-L * 0.5 + 0.5, -L * 0.5 - 1.0, lp.y) * smoothstep(-L * 0.5 - 16.0, -L * 0.5 - 1.0, lp.y) * smoothstep(2.2 + 2.0 * sp, 0.0, abs(lp.x)) * (0.3 + 0.7 * sp);
-    // the same foam, lifted slightly toward the camera so the hull never sinks it into the water surface
-    shipFoam = max(max(sideBand * (0.25 + 0.75 * sp), bowW), max(vW * 0.7, prop * 0.85));
+    float vW = smoothstep(0.9 + 1.4 * sp, 0.0, abs(abs(lp.x) - aft * 0.34)) * smoothstep(2.0, 16.0, aft) * smoothstep(L * 1.05, L * 0.4, aft);
+    float prop = smoothstep(-L * 0.5 + 0.5, -L * 0.5 - 1.0, lp.y) * smoothstep(-L * 0.5 - 12.0, -L * 0.5 - 1.0, lp.y) * smoothstep(1.6 + 1.6 * sp, 0.0, abs(lp.x)) * (0.15 + 0.85 * sp);
+    shipFoam = max(max(sideBand * (0.35 + 0.55 * sp), bowW * (0.25 + 0.75 * sp)), max(vW * 0.5 * (0.2 + 0.8 * sp), prop * 0.7));
     shipFoam *= 0.55 + 0.45 * fn;
   }
-  foam = max(foam, clamp(shipFoam, 0.0, 1.0) * 0.85);
+  foam = max(foam, clamp(shipFoam, 0.0, 1.0) * 0.7);
   col = mix(col, foamCol, foam * 0.42);
 
   col = min(col, vec3(4.5)); // cap the HDR glints so bloom stays a lamp glow, not a haze over the ship
