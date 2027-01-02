@@ -319,8 +319,13 @@ export function createSail(
         report = `中彈！損失 ${damage}`;
         fx.shake(1.5);
         sfx.hit();
-        // fire starts on the hull side near the deck edge so the flames are seen above the deck, not inside the hull
-        const hitAt = ship.localToWorld(new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * hull.beam * 0.46, stats.draft + (hull.height - stats.draft) * (0.25 + Math.random() * 0.6), (Math.random() - 0.5) * length * 0.7));
+        // fire starts where the shell struck, on the deck: the hit point is clamped onto the deck surface inside the deck edge
+        const hp0 = battle.lastHit();
+        const lp = hp0 ? ship.worldToLocal(hp0.clone()) : new THREE.Vector3((Math.random() - 0.5) * hull.beam * 0.7, 0, (Math.random() - 0.5) * length * 0.7);
+        lp.x = Math.max(-hull.beam * 0.42, Math.min(hull.beam * 0.42, lp.x));
+        lp.z = Math.max(-length * 0.44, Math.min(length * 0.44, lp.z));
+        lp.y = Math.max(lp.y, hull.height - 0.3);
+        const hitAt = ship.localToWorld(lp);
         fx.sparks(hitAt);
         fx.fire(hitAt, ship, 9 + Math.random() * 5, 1);
         effect(sphere, flashMat, ship.position.clone().setY(8), new THREE.Vector3(5, 5, 5), 15);
@@ -413,6 +418,18 @@ export function createSail(
       }
       // wake ribbon, bow spray, engine and sea sound
       env.wake?.update(dt, clock, { x: ship.position.x, z: ship.position.z, yaw, speed: foundering ? speed * 0.2 : speed, length, beam: hull.beam, sailing: true });
+      // buoys ride the same swell as the ship: heave from the wave height, pitch and roll from the local slope
+      for (const b of buoys) {
+        if (!b.visible) continue;
+        const bx = b.position.x, bz = b.position.z;
+        const hx = waveHeightAt(bx + 1.6, bz, clock) - waveHeightAt(bx - 1.6, bz, clock);
+        const hz = waveHeightAt(bx, bz + 1.6, clock) - waveHeightAt(bx, bz - 1.6, clock);
+        b.position.y = waveHeightAt(bx, bz, clock) + 0.12;
+        b.rotation.x = -Math.atan2(hz, 3.2) * 0.9;
+        b.rotation.z = Math.atan2(hx, 3.2) * 0.9;
+        const rm = b.userData.ringMat as THREE.ShaderMaterial | undefined;
+        if (rm) rm.uniforms.uT.value = clock;
+      }
       // sinking / capsized: bubbles boiling around the hull, debris floating up
       if ((foundering || capsized) && sink < hull.height + 20) fx.sink(ship.position.x, ship.position.z, yaw, length, hull.beam, dt);
       if (env.spray && Math.abs(speed) > 1.2) {

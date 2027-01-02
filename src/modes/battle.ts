@@ -31,6 +31,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
   let islands: Island[] = [];
   let enemies: Foe[] = [];
   let shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number }[] = [];
+  let lastHit: THREE.Vector3 | null = null;
 
   const drop = (o: THREE.Object3D) => {
     o.traverse((c) => { if (c instanceof THREE.Mesh && !c.geometry.userData.shared) c.geometry.dispose(); });
@@ -94,6 +95,8 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
 
   return {
     clear,
+    /** 敵艦砲彈打中玩家船的位置（世界座標），沒打中為 null；只給特效定位用 */
+    lastHit: () => lastHit,
     start(m: BattleMode) {
       clear();
       mode = m;
@@ -105,6 +108,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
     },
     update(dt: number, player: Vec, vel: Vec, length: number, yaw: number): number {
       clock.t += dt;
+      lastHit = null;
       if (mode === 'practice') return 0;
       for (let k = enemies.length - 1; k >= 0; k--) {
         const e = enemies[k], d = e.data, sea = e.sea;
@@ -136,7 +140,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         const dx = p.x - player.x, dz = p.z - player.z;
         const along = dx * Math.sin(yaw) + dz * Math.cos(yaw), side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
         const hit = p.y < 10 && Math.abs(along) < length / 2 && Math.abs(side) < 12;
-        if (hit) damage += s.damage;
+        if (hit) { damage += s.damage; lastHit = p.clone(); }
         const land = p.y <= 0, rock = p.y < 30 && inIsland(p.x, p.z);
         if (land) { fx.splash(p, 0.2, waveHeightAt(p.x, p.z, clock.t)); sfx.splash(); }
         if (hit || rock) fx.sparks(p);
