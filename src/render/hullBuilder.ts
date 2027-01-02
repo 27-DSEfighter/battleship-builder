@@ -319,19 +319,46 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     cap.position.set(0, y, zz); cap.castShadow = true; g.add(cap);
     const capTop = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.16, 16).translate(0, 1.02, 0), railMat);
     capTop.position.set(0, y, zz); g.add(capTop);
-    // anchor chain: runs from the capstan forward to the port hawse pipe, lying on the deck
-    const linkGeo = new THREE.TorusGeometry(0.11, 0.032, 5, 9);
-    const n = 22;
-    const chain = new THREE.InstancedMesh(linkGeo, chainMat, n);
-    for (let i = 0; i < n; i++) {
-      const k = i / (n - 1);
-      const cx = 0.75 + k * 0.9, cz = zz + k * 3.6, cy = deckY(cz) + 0.1;
-      o.position.set(cx, cy, cz); o.rotation.set(Math.PI / 2, k * 1.1, 0); o.scale.set(1, 1.5, 1); o.updateMatrix();
-      chain.setMatrixAt(i, o.matrix);
+    // anchor chain: from the capstan drum out to each hawse pipe on the forecastle deck, links lying on the plating
+    const linkGeo = new THREE.TorusGeometry(0.105, 0.034, 6, 10);
+    linkGeo.rotateX(Math.PI / 2);
+    linkGeo.scale(1, 1, 1.5);
+    const chain: [number, number, number, number][] = []; // x, y, z, heading
+    for (const s of [-1, 1]) {
+      const hz = half - 7.5 + 0.4, hy = deckY(hz) - 0.65, hx = wAt(hy, hz);
+      const p0 = new THREE.Vector3(s * 0.95, 0, zz - 0.1);
+      const p2 = new THREE.Vector3(s * Math.max(1.2, hx - 0.5), 0, hz - 0.15);
+      const p1 = new THREE.Vector3(s * Math.max(1.2, hx - 0.6), 0, zz + (hz - zz) * 0.15);
+      const steps = 44;
+      let prev: THREE.Vector3 | null = null, acc = 0;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, c = t * t;
+        const p = new THREE.Vector3(a * p0.x + b * p1.x + c * p2.x, 0, a * p0.z + b * p1.z + c * p2.z);
+        if (prev) {
+          acc += p.distanceTo(prev);
+          if (acc >= 0.22) {
+
+            const mid = prev.clone().add(p).multiplyScalar(0.5);
+            const ang = Math.atan2(p.x - prev.x, p.z - prev.z);
+            chain.push([mid.x, deckY(mid.z) + 0.085, mid.z, ang]);
+          }
+        }
+        prev = p;
+      }
+      // the chain dips into the hawse pipe: last two links tip down against the plating
     }
+    const cm = new THREE.InstancedMesh(linkGeo, chainMat, chain.length);
+    chain.forEach(([x, y, zz2, ang], i) => {
+      o.position.set(x, y, zz2);
+      o.rotation.set(0, ang, 0);
+      // every other link stands on edge (interlocking), the rest lie flat on the plating
+      o.rotateX(i % 2 ? Math.PI / 2 : 0);
+      o.updateMatrix();
+      cm.setMatrixAt(i, o.matrix);
+    });
     o.scale.set(1, 1, 1); o.rotation.set(0, 0, 0);
-    chain.castShadow = true;
-    g.add(chain);
+    cm.castShadow = true; cm.receiveShadow = true;
+    g.add(cm);
   }
 
   // ---- dark openings along the upper hull side: doors, vents and boat bays (instanced boxes set just proud of the plating)
@@ -352,17 +379,23 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     g.add(im2);
   }
 
-  // ---- lifeboats on the deck edge: a lofted open hull with gunwale, thwarts and chocks, one each side
+  // ---- lifeboats on the deck edge: a double-ended ship's boat (pointed bow, fine stern, swept-up ends), gunwale rail, thwarts and chocks, one each side
   {
-    const boatLen = Math.min(9.0, L * 0.075), boatBeam = boatLen * 0.30, boatDepth = boatLen * 0.13;
+    const boatLen = Math.min(8.0, L * 0.07), boatBeam = boatLen * 0.32, boatDepth = boatLen * 0.14;
+    // plan half-breadth: 0 at both ends (the hull closes to a stem and a stern post), fullest just aft of midships
+    const halfAt = (u: number) => {
+      const k = Math.max(0, 1 - u * u);
+      return u >= 0 ? Math.pow(k, 0.62) : Math.pow(k, 0.9);
+    };
+    const riseAt = (u: number) => boatDepth * (u >= 0 ? 0.55 : 0.4) * Math.pow(Math.abs(u), 2.4);
     const hullGeo = (() => {
-      const NZ = 14, NT = 12, pos: number[] = [], idx: number[] = [];
-      const halfAt = (u: number) => Math.max(0.04, Math.sqrt(Math.max(0, 1 - u * u * 0.94)));
+      const NZ = 22, NT = 12, pos: number[] = [], idx: number[] = [];
       for (let i = 0; i <= NZ; i++) {
-        const u = (i / NZ) * 2 - 1, b = (boatBeam / 2) * halfAt(u), d = boatDepth * (0.55 + 0.45 * halfAt(u));
+        const u = (i / NZ) * 2 - 1, h = halfAt(u), b = (boatBeam / 2) * h;
+        const d = boatDepth * (0.35 + 0.65 * Math.min(1, h * 1.2)), rise = riseAt(u);
         for (let j = 0; j <= NT; j++) {
           const t = (j / NT) * Math.PI;
-          pos.push(Math.cos(t) * b, -Math.sin(t) * d, u * boatLen / 2);
+          pos.push(Math.cos(t) * b, -Math.sin(t) * d + rise, u * boatLen / 2);
         }
       }
       for (let i = 0; i < NZ; i++) for (let j = 0; j < NT; j++) {
@@ -374,30 +407,43 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
       g.setIndex(idx); g.computeVertexNormals();
       return g;
     })();
+    const railGeo = (side: number) => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 16; i++) {
+        const u = (i / 16) * 2 - 0.96;
+        pts.push(new THREE.Vector3(side * (boatBeam / 2) * halfAt(u), riseAt(u), u * boatLen / 2));
+      }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 36, 0.06, 5, false);
+    };
     for (const s of [-1, 1]) {
       const zz = -half + L * 0.16;
       if (hb(zz) < boatBeam * 0.7) continue;
       const boat = new THREE.Group();
-      boat.add(new THREE.Mesh(hullGeo, boatHullMat));
-      // gunwale capping along both sides
-      for (const sx of [-1, 1]) {
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, boatLen * 0.94), woodMat);
-        cap.position.set(sx * boatBeam / 2 * 0.94, 0.02, 0);
-        boat.add(cap);
+      const shell = new THREE.Mesh(hullGeo, boatHullMat);
+      boat.add(shell);
+      // inner plank shading: a slightly smaller open hull in wood, so the boat reads hollow from above
+      // gunwale rails following the sheer of the ends
+      for (const sx of [-1, 1]) boat.add(new THREE.Mesh(railGeo(sx), woodMat));
+      // stem and stern posts closing the tips
+      for (const [uz, hh] of [[1, 0.55], [-1, 0.4]] as const) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, boatDepth * 0.9, 0.14), woodMat);
+        post.position.set(0, -boatDepth * 0.35 + riseAt(uz) + (boatDepth * hh) / 2 - boatDepth * 0.1, (uz * boatLen) / 2);
+        boat.add(post);
       }
-      // thwarts (benches)
-      for (const dz of [-0.28, 0, 0.28]) {
-        const th = new THREE.Mesh(new THREE.BoxGeometry(boatBeam * 0.82, 0.08, 0.32), woodMat);
-        th.position.set(0, -boatDepth * 0.28, dz * boatLen);
+      // thwarts (benches) cut to the width of the hull at their station
+      for (const u of [-0.3, 0, 0.3]) {
+        const w = boatBeam * halfAt(u) * 1.78;
+        const th = new THREE.Mesh(new THREE.BoxGeometry(w, 0.07, 0.34), woodMat);
+        th.position.set(0, -boatDepth * 0.26 + riseAt(u), u * boatLen);
         boat.add(th);
       }
       // keel skids and chocks (blocks between boat and deck)
       for (const dz of [-0.3, 0.3]) {
-        const blk = new THREE.Mesh(new THREE.BoxGeometry(boatBeam * 0.55, 0.3, 0.5), woodMat);
-        blk.position.set(0, -boatDepth * 0.78, dz * boatLen);
+        const blk = new THREE.Mesh(new THREE.BoxGeometry(boatBeam * 0.5, 0.3, 0.5), woodMat);
+        blk.position.set(0, -boatDepth * 0.8, dz * boatLen);
         boat.add(blk);
       }
-      boat.position.set(s * (hb(zz) - boatBeam * 0.72), deckY(zz) + boatDepth * 0.9 + 0.32, zz);
+      boat.position.set(s * (hb(zz) - boatBeam * 0.66), deckY(zz) + boatDepth * 0.95 + 0.3, zz);
       boat.traverse((c) => { if (c instanceof THREE.Mesh) { c.castShadow = true; c.receiveShadow = true; } });
       g.add(boat);
     }
