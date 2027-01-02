@@ -212,14 +212,14 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
     }
   }
   /** 同 emit，但速度指定（沿砲管噴的焰舌、焰心） */
-  function emitV(pos: THREE.Vector3, color: string, vel: THREE.Vector3, life: number, a: number, b: number, o = 1, glow = true) {
+  function emitV(pos: THREE.Vector3, color: string, vel: THREE.Vector3, life: number, a: number, b: number, o = 1, glow = true, grav = 0) {
     const p = grab();
     if (!p) return;
     p.s.material.color.set(color);
     if (!glow) p.s.material.color.multiplyScalar(lit);
     p.s.material.blending = glow ? THREE.AdditiveBlending : THREE.NormalBlending;
     p.s.position.copy(pos); p.v.copy(vel);
-    Object.assign(p, { life: life * (0.8 + Math.random() * 0.4), a, b, g: 0, o });
+    Object.assign(p, { life: life * (0.8 + Math.random() * 0.4), a, b, g: grav, o });
     p.max = p.life;
     p.s.scale.setScalar(a);
     p.s.material.opacity = o;
@@ -227,16 +227,16 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
   }
 
   // ── 起火點：跟著艦體移動，持續噴火焰與濃黑煙 ──
-  type Fire = { on: boolean; obj: THREE.Object3D | null; local: THREE.Vector3; at: THREE.Vector3; life: number; max: number; acc: number; sm: number; size: number };
+  type Fire = { on: boolean; obj: THREE.Object3D | null; local: THREE.Vector3; at: THREE.Vector3; life: number; max: number; acc: number; acc2: number; sm: number; size: number };
   const fires: Fire[] = [];
-  for (let i = 0; i < MAX_FIRE; i++) fires.push({ on: false, obj: null, local: new THREE.Vector3(), at: new THREE.Vector3(), life: 0, max: 1, acc: 0, sm: 0, size: 1 });
+  for (let i = 0; i < MAX_FIRE; i++) fires.push({ on: false, obj: null, local: new THREE.Vector3(), at: new THREE.Vector3(), life: 0, max: 1, acc: 0, acc2: 0, sm: 0, size: 1 });
   function fire(p: THREE.Vector3, obj?: THREE.Object3D | null, dur = 11, size = 1) {
     const same = fires.filter((f) => f.on && obj && f.obj === obj);
     let f: Fire | undefined;
     if (same.length >= 3) f = same.reduce((a, b) => (a.life < b.life ? a : b)); // 同一艘船最多三團火：刷新最舊的
     else f = fires.find((q) => !q.on);
     if (!f) f = fires.reduce((a, b) => (a.life < b.life ? a : b));
-    f.on = true; f.obj = obj ?? null; f.size = size; f.acc = 0; f.sm = Math.random() * 0.12;
+    f.on = true; f.obj = obj ?? null; f.size = size; f.acc = 0; f.acc2 = 0; f.sm = Math.random() * 0.12;
     f.life = f.max = dur * (0.8 + Math.random() * 0.4);
     if (obj) { obj.updateWorldMatrix(true, false); f.local.copy(p); obj.worldToLocal(f.local); } else f.at.copy(p);
   }
@@ -400,12 +400,28 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { pu
         if (f.life <= 0) { f.on = false; continue; }
         const at = f.obj ? f.obj.localToWorld(tmp.copy(f.local)) : tmp.copy(f.at);
         const sz = f.size, fade = Math.min(1, f.life / 1.5);
+        // 多層火舌：白黃焰心 → 橘色中層 → 深紅焰尾，每層大小、壽命、上升速度都不同；整體以雜訊閃爍
+        const flick = 0.72 + 0.28 * Math.sin(now * 16.0 + f.local.x * 3.1 + f.local.z * 1.7) * Math.sin(now * 6.3 + f.local.z);
         f.acc += dt;
-        while (f.acc > 0.04) {
-          f.acc -= 0.04;
-          tmp2.copy(at); tmp2.x += (Math.random() - 0.5) * 1.2 * sz; tmp2.y += Math.random() * 0.6 * sz; tmp2.z += (Math.random() - 0.5) * 1.2 * sz;
-          emit(tmp2, FLAMES[(Math.random() * FLAMES.length) | 0], 1, 0.65, (2.6 + Math.random() * 1.8) * sz * fade, (0.8 + Math.random() * 0.8) * sz, 1.1 * sz, 2.6 * sz, -2.0, 0.95, true);
-          if (Math.random() < 0.3) emit(tmp2, '#ff5e10', 1, 0.34, 4.5 * sz * fade, 1.2 * sz, 1.2 * sz, 1.1 * sz, -0.5, 0.8, true);
+        while (f.acc > 0.03) {
+          f.acc -= 0.03;
+          const r = Math.random(), jx = (Math.random() - 0.5) * 1.3 * sz, jz = (Math.random() - 0.5) * 1.3 * sz;
+          tmp2.copy(at); tmp2.x += jx; tmp2.y += Math.random() * 0.5 * sz; tmp2.z += jz;
+          const up = (3.0 + Math.random() * 2.4) * sz * fade, lat = 0.9 * sz;
+          tmp.copy(tmp2); tmp.x += (Math.random() - 0.5) * lat + wind.x * 0.12; tmp.y = up; tmp.z += (Math.random() - 0.5) * lat + wind.z * 0.12;
+          if (r < 0.30) {        // 焰心：小、亮、短命
+            emitV(tmp2, '#fff0b0', tmp, 0.32, 1.5 * sz * flick, 0.35 * sz, 0.9, true, -2.2);
+          } else if (r < 0.72) { // 中層橘焰
+            emitV(tmp2, '#ff9a22', tmp, 0.55, 2.3 * sz * flick, 0.7 * sz, 0.8, true, -2.6);
+          } else {               // 外層深紅焰尾
+            emitV(tmp2, '#ff5a12', tmp, 0.78, 2.9 * sz * flick, 1.0 * sz, 0.62, true, -3.0);
+          }
+        }
+        if ((f.acc2 += dt) > 0.15) { // 火焰底部的柔和暖光暈
+          f.acc2 = 0;
+          tmp2.copy(at); tmp2.y += 0.8 * sz;
+          tmp.set((Math.random() - 0.5) * 0.6 + wind.x * 0.1, 1.1 * sz, (Math.random() - 0.5) * 0.6 + wind.z * 0.1);
+          emitV(tmp2, '#ff6414', tmp, 0.42, 5.2 * sz * fade * (0.8 + 0.2 * flick), 1.4 * sz, 0.42, true, -0.8);
         }
         f.sm += dt;
         while (f.sm > 0.12 * sz) {
