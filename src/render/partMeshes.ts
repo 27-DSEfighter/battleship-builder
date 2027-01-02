@@ -91,7 +91,7 @@ function turret(size: number, h: number, barrels: number, len: number, opt: Turr
   const tw = hw - Math.min(h * tf, hw * 0.3), tdF = hd - h * tf, tdR = -hd + h * tb;
   const yRoofF = y0 + h - (opt.faceDrop ?? 0), yRoofR = y0 + h + (opt.roofRise ?? 0);
 
-  const paint: THREE.BufferGeometry[] = [];
+  const paint: THREE.BufferGeometry[] = [], darkG: THREE.BufferGeometry[] = [];
   // base ring (some mounts sit on an open ring of bolts) + drum
   if (drumH > 0.02) {
     paint.push(withCrown(cyl(drumR, drumR * 1.12, drumH, 28).translate(0, drumH / 2, 0)));
@@ -102,8 +102,16 @@ function turret(size: number, h: number, barrels: number, len: number, opt: Turr
   const tFL: V3 = [tw, yRoofF, tdF], tFR: V3 = [-tw, yRoofF, tdF], tRL: V3 = [tw, yRoofR, tdR], tRR: V3 = [-tw, yRoofR, tdR];
   const so: SheetOpt = { gap: 0.03, thick: 0.07, edge: 0.055, crown: 0.2 };
   paint.push(sheet(houseMat, [bFL, bFR, tFR, tFL], [0, 0, 1], so));
-  paint.push(sheet(houseMat, [bRL, bFL, tFL, tRL], [1, 0, 0], so));
-  paint.push(sheet(houseMat, [bFR, bRR, tRR, tFR], [-1, 0, 0], so));
+  // the side plates are only planar when the roof is level; with a dropped front edge or a raised rear edge each side is split into two flat sheets along the diagonal bR-tF
+  const sideWall = (bB: V3, bF: V3, tF: V3, tB: V3, out: [number, number, number]) => {
+    // planar when the top edge is parallel to the bottom edge (same rise toward the roof on both ends)
+    const sr = ((tB[1] - bB[1]) / (tB[2] - bB[2] || 1e-3)) - ((tF[1] - bF[1]) / (tF[2] - bF[2] || 1e-3));
+    if (Math.abs(tB[2] - bB[2]) < 1e-3 || Math.abs(tF[2] - bF[2]) < 1e-3 || Math.abs(sr) < 1e-3) { paint.push(sheet(houseMat, [bB, bF, tF, tB], out, so)); return; }
+    paint.push(sheet(houseMat, [bB, bF, tF], out, so));
+    paint.push(sheet(houseMat, [bB, tF, tB], out, so));
+  };
+  sideWall(bRL, bFL, tFL, tRL, [1, 0, 0]);
+  sideWall(bRR, bFR, tFR, tRR, [-1, 0, 0]);
   if (!opt.openBack) paint.push(sheet(houseMat, [bRR, bRL, tRL, tRR], [0, 0, -1], so));
   paint.push(sheet(houseMat, [tFL, tFR, tRR, tRL], [0, 1, 0], so));
 
@@ -136,12 +144,25 @@ function turret(size: number, h: number, barrels: number, len: number, opt: Turr
     const yy = yRoofR + (yRoofF - yRoofR) * ((z - tdR) / (tdF - tdR));
     paint.push(withCrown(new THREE.CylinderGeometry(size * 0.05, size * 0.06, 0.12, 8).translate((i % 2 ? 1 : -1) * hw * 0.45, yy + 0.06, z)));
   }
+  // small fittings: a stiffener rib on each side, a sighting hood with a dark glass front on the roof, a ladder up the side
+  for (const s of [-1, 1]) {
+    const rz = (tdR + tdF) / 2 - hd * 0.1, ry = (y0 + Math.min(yRoofF, yRoofR)) / 2;
+    paint.push(withCrown(new THREE.BoxGeometry(0.09, (Math.min(yRoofF, yRoofR) - y0) * 0.72, 0.22).translate(s * (hw - 0.03), ry, rz)));
+    // ladder rungs on the rear quarter of the side
+    for (let i = 0; i < 4; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.07, 0.05, 0.36).translate(s * (hw + 0.06), y0 + 0.35 + i * 0.42, tdR - (tdR + hd) * 0.35)));
+  }
+  // roof sighting hood (periscope box) with a dark slot facing forward
+  {
+    const hy = Math.max(yRoofF, yRoofR), hz = (tdF + tdR) / 2 + (tdF - tdR) * 0.22;
+    paint.push(withCrown(new THREE.BoxGeometry(0.42, 0.34, 0.5).translate(-hw * 0.34, hy + 0.17, hz)));
+    darkG.push(withCrown(new THREE.BoxGeometry(0.3, 0.16, 0.06).translate(-hw * 0.34, hy + 0.2, hz + 0.26)));
+  }
   mesh(mergeGeos(paint), houseMat, yaw);
+  if (darkG.length) mesh(mergeGeos(darkG), MAT.dark, yaw);
 
-  // dark inner body just behind the sheets so the joints look into darkness
-  const c = (p: V3, k: number): V3 => [p[0] * k, y0 + h / 2 + (p[1] - y0 - h / 2) * k, (hd + tdR) / 2 + (p[2] - (hd + tdR) / 2) * k];
-  const cc = (p: V3): V3 => [p[0] * 0.9, p[1], (hd + tdR) / 2 + (p[2] - (hd + tdR) / 2) * 0.9];
-  const inner = prism([bFL, bFR, bRL, bRR].map(cc), [tFL, tFR, tRL, tRR].map(cc));
+  // dark inner body just behind the sheets so the joints look into darkness (kept well inside the walls so tilted plates never expose it)
+  const cc = (p: V3): V3 => [p[0] * 0.82, p[1], (hd + tdR) / 2 + (p[2] - (hd + tdR) / 2) * 0.82];
+  const inner = prism([bFL, bFR, bRL, bRR].map(cc).map((p) => [p[0], p[1] + 0.05, p[2]] as V3), [tFL, tFR, tRL, tRR].map((p) => { const q = cc(p); return [q[0], q[1] - 0.14, q[2]] as V3; }));
   mesh(inner, MAT.black, yaw);
 
   // gun ports: one dark slot on the sloped front plate behind all barrels
@@ -416,10 +437,10 @@ function bofors40() {
   const aH = 0.82, aW = 1.12, aD = 0.72;
   const fB: V3 = [aW, 1.02, aD], fB2: V3 = [-aW, 1.02, aD], fT: V3 = [aW * 0.82, 1.02 + aH, aD - 0.34], fT2: V3 = [-aW * 0.82, 1.02 + aH, aD - 0.34];
   paint.push(sheet(MAT.dark, [fB, fB2, fT2, fT], [0, 0.4, 1], so));
-  paint.push(sheet(MAT.dark, [[aW, 1.02, -aD * 0.2], [aW, 1.02, aD], fT, [aW * 0.82, 1.02 + aH - 0.25, -aD * 0.1]], [1, 0, 0], so));
-  paint.push(sheet(MAT.dark, [[-aW, 1.02, -aD * 0.2], [-aW, 1.02, aD], fT2, [-aW * 0.82, 1.02 + aH - 0.25, -aD * 0.1]], [-1, 0, 0], so));
+  const yT = 1.02 + aH, zTF = aD - 0.34, zTB = zTF - (aD + aD * 0.2);
+  for (const s of [-1, 1]) paint.push(sheet(MAT.dark, [[s * aW, 1.02, -aD * 0.2], [s * aW, 1.02, aD], [s * aW * 0.82, yT, zTF], [s * aW * 0.82, yT, zTB]], [s, 0, 0], so));
   // roof plate over the apron, with the range-finder hood on top
-  paint.push(sheet(MAT.dark, [fT, fT2, [-aW * 0.8, 1.02 + aH, -aD * 0.55], [aW * 0.8, 1.02 + aH, -aD * 0.55]], [0, 1, 0], so));
+  paint.push(sheet(MAT.dark, [fT, fT2, [-aW * 0.82, yT, zTB], [aW * 0.82, yT, zTB]], [0, 1, 0], so));
   paint.push(withCrown(new THREE.BoxGeometry(0.5, 0.16, 0.34).translate(0.34, 1.02 + aH + 0.1, aD - 0.5)));
   // ammunition clips (ready-use racks) hanging either side
   for (const s of [-1, 1]) {
