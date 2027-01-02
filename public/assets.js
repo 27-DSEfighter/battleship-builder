@@ -14,6 +14,8 @@ globalThis.ASSETS = {
  "rock_07": "assets/models/rock_07.gltf",
  "rock_face_01": "assets/models/rock_face_01.gltf",
  "kloofendal_48d_partly_cloudy_puresky": "assets/sky/kloofendal_48d_partly_cloudy_puresky.hdr",
+ "kloofendal_overcast_puresky": "assets/sky/kloofendal_overcast_puresky.hdr",
+ "belfast_sunset_puresky": "assets/sky/belfast_sunset_puresky.hdr",
  "wood_floor_worn_diff": "assets/textures/wood_floor_worn_diff.jpg",
  "wood_floor_worn_nor": "assets/textures/wood_floor_worn_nor.jpg",
  "wood_floor_worn_arm": "assets/textures/wood_floor_worn_arm.jpg"
