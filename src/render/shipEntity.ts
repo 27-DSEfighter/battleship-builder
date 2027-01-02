@@ -20,8 +20,12 @@ export class ShipEntity extends THREE.Group {
   }
 
   rebuild(bp: ShipBlueprint) {
+    // geometry is rebuilt on every edit, so release it here; materials are shared, module-level singletons
     this.body.traverse((o) => {
-      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
+        o.geometry.dispose();
+        if (o instanceof THREE.InstancedMesh) o.dispose();
+      }
     });
     this.body.clear();
     const s = computeStats(bp);

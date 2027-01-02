@@ -43,7 +43,8 @@ const woodMat = new THREE.MeshStandardMaterial({ color: '#7a6a52', roughness: .8
 const brassMat = new THREE.MeshStandardMaterial({ color: '#8a7642', roughness: .38, metalness: .85, envMapIntensity: 1.1 });
 const lensMat = new THREE.MeshPhysicalMaterial({ color: '#d9e4ea', roughness: .05, metalness: 0, clearcoat: 1, envMapIntensity: 1.6 });
 const propMat = new THREE.MeshStandardMaterial({ color: '#8a6a3a', roughness: .32, metalness: .9, envMapIntensity: 1.2 });
-const wakeFoamMat = new THREE.MeshBasicMaterial({ color: '#dfe8ec', transparent: true, opacity: .28, depthWrite: false, side: THREE.DoubleSide });
+const chainMat = new THREE.MeshStandardMaterial({ color: "#2a2c2e", roughness: .7, metalness: .6 });
+const boatHullMat = new THREE.MeshStandardMaterial({ color: "#d8d6cc", roughness: .82, metalness: .05, side: THREE.DoubleSide });
 
 type V = [number, number, number];
 
@@ -319,7 +320,6 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     const capTop = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, 0.16, 16).translate(0, 1.02, 0), railMat);
     capTop.position.set(0, y, zz); g.add(capTop);
     // anchor chain: runs from the capstan forward to the port hawse pipe, lying on the deck
-    const chainMat = new THREE.MeshStandardMaterial({ color: '#2a2c2e', roughness: .7, metalness: .6 });
     const linkGeo = new THREE.TorusGeometry(0.11, 0.032, 5, 9);
     const n = 22;
     const chain = new THREE.InstancedMesh(linkGeo, chainMat, n);
@@ -374,12 +374,11 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
       g.setIndex(idx); g.computeVertexNormals();
       return g;
     })();
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#d8d6cc', roughness: .82, metalness: .05, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
       const zz = -half + L * 0.16;
       if (hb(zz) < boatBeam * 0.7) continue;
       const boat = new THREE.Group();
-      boat.add(new THREE.Mesh(hullGeo, hullMat));
+      boat.add(new THREE.Mesh(hullGeo, boatHullMat));
       // gunwale capping along both sides
       for (const sx of [-1, 1]) {
         const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, boatLen * 0.94), woodMat);
@@ -456,6 +455,5 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     flag.position.set(0, y + 4.2, zz - 0.06);
     g.add(flag);
   }
-  void wakeFoamMat;
   return g;
 }

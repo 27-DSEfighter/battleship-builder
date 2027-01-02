@@ -153,6 +153,32 @@ function bridge(armored: boolean) {
   for (const s of [-1, 1]) for (let i = 0; i <= 4; i++) posts.push(withCrown(cyl(0.04, 0.04, 0.95, 5).translate(s * (W2 / 2 + 0.38), roofY + 0.6, z2 - D2 / 2 - 0.38 + i * ((D2 + 0.76) / 4))));
   for (let i = 0; i <= 4; i++) posts.push(withCrown(cyl(0.04, 0.04, 0.95, 5).translate(-(W2 / 2 + 0.38) + i * ((W2 + 0.76) / 4), roofY + 0.6, z2 + D2 / 2 + 0.38)));
   darkG.push(...posts);
+  // bridge wings: railings round the overhanging lower roof, and a searchlight on each wing
+  {
+    const yW = H1 + 0.02, xW = W / 2 + 0.62, z0 = -D / 2 - 0.58, z1 = D / 2 + 0.58;
+    for (const s of [-1, 1]) for (let i = 0; i <= 6; i++) darkG.push(withCrown(cyl(0.035, 0.035, 0.9, 5).translate(s * xW, yW + 0.45, z0 + i * ((z1 - z0) / 6))));
+    for (const s of [-1, 1]) for (let i = 0; i <= 5; i++) darkG.push(withCrown(cyl(0.035, 0.035, 0.9, 5).translate(-xW + i * ((2 * xW) / 5), yW + 0.45, s * (D / 2 + 0.58))));
+    // wing searchlights: pedestal, drum lamp, bright lens facing forward
+    for (const s of [-1, 1]) {
+      const lx = s * (W / 2 + 0.35), lz = D / 2 - 0.6;
+      paint.push(withCrown(cyl(0.2, 0.28, 0.55, 10).translate(lx, yW + 0.275, lz)));
+      paint.push(withCrown(cyl(0.34, 0.3, 0.62, 12, true).rotateX(Math.PI / 2).translate(lx, yW + 0.82, lz + 0.03)));
+      paint.push(withCrown(new THREE.TorusGeometry(0.34, 0.045, 6, 14).translate(lx, yW + 0.82, lz + 0.34)));
+      glassG.push(withCrown(new THREE.CircleGeometry(0.31, 12).translate(lx, yW + 0.82, lz + 0.345)));
+    }
+    // flag lockers and a bell on the wing front
+    for (const s of [-1, 1]) paint.push(withCrown(new THREE.BoxGeometry(0.55, 0.5, 0.45).translate(s * (W / 2 + 0.3), yW + 0.25, -D / 2 - 0.28)));
+  }
+  // signal halyards: four thin lines from the mast yard down to the bridge wings
+  for (const s of [-1, 1]) for (const k of [0.62, 1.05]) {
+    const a = new THREE.Vector3(s * 1.2, roofY + 0.9 + mastH * k, z2 - 0.2), b = new THREE.Vector3(s * (W / 2 + 0.55), H1 + 0.9, D / 2 - 1);
+    const len = a.distanceTo(b);
+    const line = mergeGeos([withCrown(cyl(0.012, 0.012, len, 4))]);
+    line.translate(0, len / 2, 0);
+    line.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())));
+    line.translate(a.x, a.y, a.z);
+    darkG.push(line);
+  }
   // ladders: dark rungs on the rear face of the lower block
   for (let i = 0; i < 9; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.7, 0.06, 0.08).translate(1.6, 0.6 + i * 0.6, -D / 2 - 0.06)));
 
@@ -189,6 +215,8 @@ function funnel(rBase: number, rTop: number, topY: number, casing: [number, numb
   for (let i = 0; i < 12; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.55, 0.05, 0.07).translate(xOff + 0.3, y0 + 0.6 + i * 0.55, zOff - (rBase + (rTop - rBase) * ((0.6 + i * 0.55) / (yTop - y0))) - 0.06)));
   mesh(mergeGeos(paint), mat, g);
   mesh(mergeGeos(darkG), MAT.dark, g);
+  // smoke outlet node: the funnel mouth in the part's own space (the sail loop sprays funnel smoke from here)
+  const stack = new THREE.Object3D(); stack.name = 'stack'; stack.position.set(xOff, yTop + 1.3, zOff); g.add(stack);
   return g;
 }
 
