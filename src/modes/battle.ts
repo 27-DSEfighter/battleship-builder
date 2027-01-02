@@ -85,7 +85,9 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         shells.push({ mesh, damage, v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - p.y) / t, Math.cos(dir) * vh) });
       }
       const fz = o.children[0]?.getObjectByName('muzzle');
-      fx.flash(fz ? fz.getWorldPosition(new THREE.Vector3()) : o.localToWorld(new THREE.Vector3(0, 0, 7)));
+      const fp = fz ? fz.getWorldPosition(new THREE.Vector3()) : o.localToWorld(new THREE.Vector3(0, 0, 7));
+      const dir = o.children[0] ? new THREE.Vector3(0, 0, 1).applyQuaternion(o.children[0].getWorldQuaternion(new THREE.Quaternion())) : undefined;
+      fx.flash(fp, 0.35, dir, waveHeightAt(fp.x, fp.z, clock.t));
     });
     sfx.gun(0.35);
   }
@@ -115,7 +117,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         e.mesh.position.set(d.x, y, d.z);
         e.mesh.rotation.set(sea.trim + sea.sinkPitch, sea.yaw, -(sea.roll + sea.sinkHeel));
         if (sea.foundering && sea.sink > e.hull.height + 25) { drop(e.mesh); enemies.splice(k, 1); continue; }
-        if (sea.foundering || sea.capsized) continue;
+        if (sea.foundering || sea.capsized) { fx.sink(d.x, d.z, sea.yaw, e.length, e.beam, dt); continue; }
         const toPlayer = Math.atan2(player.x - e.data.x, player.z - e.data.z) - e.data.yaw;
         e.mesh.traverse((o) => { if (o.name === 'turret') o.rotation.y = toPlayer - o.parent!.rotation.y; });
         if ((e.smoke += dt) > 0.3) { e.smoke = 0; const vel = new THREE.Vector3(Math.sin(sea.yaw) * sea.speed, 0, Math.cos(sea.yaw) * sea.speed); for (const st of e.stacks) fx.smoke(st.getWorldPosition(new THREE.Vector3()), vel); }
@@ -150,6 +152,11 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         const local = e.mesh.worldToLocal(p.clone());
         if (Math.abs(local.x) > e.beam / 2 || Math.abs(local.z) > e.length / 2) continue;
         if (torpedo) { e.sea.water += 0.12 * e.stats.displacement; fx.splash(p); }
+        // fire starts on the hull side near the deck edge (a shell buried inside the hull would hide the flames)
+        const lp = e.mesh.worldToLocal(p.clone());
+        lp.y = Math.max(lp.y, e.stats.draft + (e.hull.height - e.stats.draft) * (0.3 + rng() * 0.5));
+        lp.x = (lp.x < 0 ? -1 : 1) * Math.max(Math.abs(lp.x), e.beam * 0.4);
+        fx.fire(e.mesh.localToWorld(lp), e.mesh, 8 + rng() * 5, 0.9); // 中彈起火：火會跟著敵艦走
         if ((e.data.hp -= damage) <= 0) { // 擊沉：走和玩家相同的下沉過程
           fx.sparks(p); e.sea.foundering = true; e.sea.pitchDir = rng() < 0.5 ? 1 : -1;
         }

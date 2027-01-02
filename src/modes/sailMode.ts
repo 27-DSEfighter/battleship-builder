@@ -25,9 +25,13 @@ export interface SailEnv {
 const G = 9.8;
 
 /** 砲管口徑（公尺），只用於水柱大小分級，不影響任何數值 */
-const CALIBRE: Partial<Record<GunGroup, number>> = { heavy: 0.38, medium: 0.2, light: 0.127 };
+/** 各零件的實際砲管口徑（公尺），只用於特效分級（水柱、砲口火焰、震波），不影響任何數值 */
+const CAL_M: Partial<Record<string, number>> = {
+  turret_triple_410: 0.41, turret_triple_380: 0.38, turret_twin_356: 0.356, turret_twin_203: 0.203,
+  turret_triple_155: 0.155, sec_gun_127: 0.127, turret_twin_100: 0.1, aa_40mm: 0.04,
+};
 
-interface Gun { type: GunGroup; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
+interface Gun { type: GunGroup; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; cal: number; }
 
 export function createSail(
   canvas: HTMLElement, scene: THREE.Scene, camera: THREE.Camera, controls: OrbitControls,
@@ -122,7 +126,7 @@ export function createSail(
       let start = wrapAngle(base);
       for (let k = 0; k <= 90 && !isClear(arc, start); k++) start = wrapAngle(base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 45));
       turret.rotation.y = start - base;
-      return [{ type: CATALOG[p.type].gun!.group, turret, barrels, arc, base, yaw: start, cool: 0, reload: CATALOG[p.type].gun!.reload, range: CATALOG[p.type].gun!.range, damage: CATALOG[p.type].gun!.damage }];
+      return [{ type: CATALOG[p.type].gun!.group, turret, barrels, arc, base, yaw: start, cool: 0, reload: CATALOG[p.type].gun!.reload, range: CATALOG[p.type].gun!.range, damage: CATALOG[p.type].gun!.damage, cal: CAL_M[p.type] ?? 0.2 }];
     });
     world.visible = active = true;
     hud.setSailing(true);
@@ -202,14 +206,17 @@ export function createSail(
         const v = torpedo ? new THREE.Vector3(Math.sin(dir) * 35, 0, Math.cos(dir) * 35)
           : new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh);
         if (torpedo) from.y = mesh.position.y = 0.8;
-        shells.push({ mesh, damage: Math.round(g.damage / count), from, torpedo, calibre: CALIBRE[g.type] ?? 0.2, v });
+        shells.push({ mesh, damage: Math.round(g.damage / count), from, torpedo, calibre: g.cal, v });
       }
       g.cool = g.reload;
       if (g.type !== 'torpedo') {
         const size = Math.min(1, g.damage / 450);
         const first = g.barrels.children[0];
         const mz = first?.getObjectByName('muzzle');
-        fx.flash(mz ? mz.getWorldPosition(new THREE.Vector3()) : g.barrels.localToWorld(new THREE.Vector3(0, 0, 7)));
+        const fp = mz ? mz.getWorldPosition(new THREE.Vector3()) : g.barrels.localToWorld(new THREE.Vector3(0, 0, 7));
+        // muzzle flash / shock smoke / sea shockwave scale with the real bore; the flame aims along the barrel
+        const dir = first ? new THREE.Vector3(0, 0, 1).applyQuaternion(first.getWorldQuaternion(new THREE.Quaternion())) : undefined;
+        fx.flash(fp, g.cal, dir, waveHeightAt(fp.x, fp.z, clock));
         fx.shake(size * 0.9);
         sfx.gun(size);
       }
@@ -312,6 +319,10 @@ export function createSail(
         report = `中彈！損失 ${damage}`;
         fx.shake(1.5);
         sfx.hit();
+        // fire starts on the hull side near the deck edge so the flames are seen above the deck, not inside the hull
+        const hitAt = ship.localToWorld(new THREE.Vector3((Math.random() < 0.5 ? -1 : 1) * hull.beam * 0.46, stats.draft + (hull.height - stats.draft) * (0.25 + Math.random() * 0.6), (Math.random() - 0.5) * length * 0.7));
+        fx.sparks(hitAt);
+        fx.fire(hitAt, ship, 9 + Math.random() * 5, 1);
         effect(sphere, flashMat, ship.position.clone().setY(8), new THREE.Vector3(5, 5, 5), 15);
         if (hp <= 0) {
           foundering = true;
@@ -402,6 +413,8 @@ export function createSail(
       }
       // wake ribbon, bow spray, engine and sea sound
       env.wake?.update(dt, clock, { x: ship.position.x, z: ship.position.z, yaw, speed: foundering ? speed * 0.2 : speed, length, beam: hull.beam, sailing: true });
+      // sinking / capsized: bubbles boiling around the hull, debris floating up
+      if ((foundering || capsized) && sink < hull.height + 20) fx.sink(ship.position.x, ship.position.z, yaw, length, hull.beam, dt);
       if (env.spray && Math.abs(speed) > 1.2) {
         const sp = Math.abs(speed), maxS = Math.max(0.1, stats.maxSpeedMs), amount = Math.min(1, (sp / maxS) ** 2 * 1.1);
         const vx = Math.sin(yaw) * speed, vz = Math.cos(yaw) * speed, side = Math.random() < 0.5 ? 1 : -1;
