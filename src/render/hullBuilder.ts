@@ -187,7 +187,17 @@ function underwaterGear(hull: HullParams, H: number, draft: number): THREE.Group
     stock.position.set(0, yP + rh * 0.1, -half - 0.1);
     g.add(blade, stock);
   }
-  // shafts + propellers, tucked tight behind the transom
+  // propellers: hub plus four broad, raked, rounded blades (the shape of a real bronze screw).
+  // each screw is a named group so the sail loop can spin it with the ship's speed
+  const R = Math.max(0.85, Math.min(1.7, hull.beam * 0.075)); // propeller radius
+  const bladePts: THREE.Vector2[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    // wide rounded paddle: root narrow, widest ~60% out, rounded tip
+    bladePts.push(new THREE.Vector2(Math.sin(a) * R * 0.33, 0.16 * R + (Math.cos(a) * 0.5 + 0.5) * (R * 0.84)));
+  }
+  const bladeGeo = new THREE.ExtrudeGeometry(new THREE.Shape(bladePts), { depth: 0.06 * R + 0.04, bevelEnabled: false, curveSegments: 8 });
+  bladeGeo.translate(0, 0, -(0.06 * R + 0.04) / 2);
   for (const s of [-1, 1]) {
     const x = s * Math.min(3.4, hull.beam * 0.11);
     const zHub = -half - 0.75;
@@ -197,20 +207,23 @@ function underwaterGear(hull: HullParams, H: number, draft: number): THREE.Group
     const strut = new THREE.Mesh(new THREE.BoxGeometry(0.16, Math.max(0.5, yP * 0.55), 0.5), railMat);
     strut.position.set(x, yP + Math.max(0.25, yP * 0.24), -half - 0.3);
     g.add(strut);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.14, 0.6, 10).rotateX(Math.PI / 2), propMat);
-    hub.position.set(x, yP, zHub);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.13, 0.7, 12).rotateX(Math.PI / 2).translate(0, 0, -0.35), propMat);
+    hub.position.set(x, yP, zHub + 0.35);
     g.add(hub);
-    const bladeGeo = new THREE.BoxGeometry(0.12, 1.5, 0.42);
-    bladeGeo.translate(0, 0.75, 0);
+    const screw = new THREE.Group();
+    screw.name = 'propeller';
+    screw.position.set(x, yP, zHub);
     for (let k = 0; k < 4; k++) {
       const b = new THREE.Mesh(bladeGeo, propMat);
-      b.position.set(x, yP, zHub - 0.1);
-      b.rotation.set(0, 0, (k * Math.PI) / 2 + 0.35);
-      b.scale.set(1, 1, 0.7);
-      g.add(b);
+      // rake: tip swept aft, pitch: blade twisted about its radial axis
+      b.rotation.set(0, 0.42, (k * Math.PI) / 2);
+      b.position.z = -0.3;
+      screw.add(b);
     }
+    g.add(screw);
   }
   g.traverse((o) => { if (o instanceof THREE.Mesh) { o.castShadow = true; o.receiveShadow = true; } });
+  g.name = 'underwater';
   return g;
 }
 
@@ -339,28 +352,53 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     g.add(im2);
   }
 
-  // ---- lifeboats lashed to the deck edge (open shell, gunwale, thwarts, two grab lines); kept narrow so they never read as wings
+  // ---- lifeboats on the deck edge: a lofted open hull with gunwale, thwarts and chocks, one each side
   {
-    const boatLen = Math.min(7.5, L * 0.06), boatBeam = boatLen * 0.3, boatH = boatLen * 0.16;
-    // open half-cylinder: axis along Z, flat side up
-    const shellGeo = new THREE.CylinderGeometry(boatBeam * 0.5, boatBeam * 0.4, boatLen, 14, 1, true, 0, Math.PI);
-    shellGeo.rotateZ(Math.PI / 2); shellGeo.rotateX(Math.PI / 2); shellGeo.scale(1, 0.62, 1);
-    const gunwaleGeo = new THREE.BoxGeometry(0.08, 0.1, boatLen).translate(0, boatBeam * 0.31, 0);
-    const thwartGeo = new THREE.BoxGeometry(boatBeam * 0.82, 0.07, 0.26);
-    const blockGeo = new THREE.BoxGeometry(boatBeam * 0.7, 0.22, 0.5);
-    const shellMat = canvasMat.clone(); shellMat.side = THREE.DoubleSide;
+    const boatLen = Math.min(9.0, L * 0.075), boatBeam = boatLen * 0.30, boatDepth = boatLen * 0.13;
+    const hullGeo = (() => {
+      const NZ = 14, NT = 12, pos: number[] = [], idx: number[] = [];
+      const halfAt = (u: number) => Math.max(0.04, Math.sqrt(Math.max(0, 1 - u * u * 0.94)));
+      for (let i = 0; i <= NZ; i++) {
+        const u = (i / NZ) * 2 - 1, b = (boatBeam / 2) * halfAt(u), d = boatDepth * (0.55 + 0.45 * halfAt(u));
+        for (let j = 0; j <= NT; j++) {
+          const t = (j / NT) * Math.PI;
+          pos.push(Math.cos(t) * b, -Math.sin(t) * d, u * boatLen / 2);
+        }
+      }
+      for (let i = 0; i < NZ; i++) for (let j = 0; j < NT; j++) {
+        const a = i * (NT + 1) + j, b = a + 1, c = a + NT + 1, d = c + 1;
+        idx.push(a, c, b, b, c, d);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx); g.computeVertexNormals();
+      return g;
+    })();
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#d8d6cc', roughness: .82, metalness: .05, side: THREE.DoubleSide });
     for (const s of [-1, 1]) {
       const zz = -half + L * 0.16;
-      if (hb(zz) < boatLen * 0.45) continue;
+      if (hb(zz) < boatBeam * 0.7) continue;
       const boat = new THREE.Group();
-      const shell = new THREE.Mesh(shellGeo, shellMat);
-      shell.position.y = boatH * 0.35;
-      boat.add(shell);
-      for (const sx of [-1, 1]) boat.add(new THREE.Mesh(gunwaleGeo, woodMat).translateX(sx * boatBeam * 0.48).translateY(boatH * 0.46));
-      for (const dz of [-boatLen * 0.28, 0, boatLen * 0.28]) boat.add(new THREE.Mesh(thwartGeo, woodMat).translateZ(dz).translateY(boatH * 0.22));
-      // keel blocks the boat is chocked on
-      for (const dz of [-boatLen * 0.3, boatLen * 0.3]) boat.add(new THREE.Mesh(blockGeo, woodMat).translateZ(dz).translateY(-boatH * 0.32));
-      boat.position.set(s * (hb(zz) - boatBeam * 0.72), deckY(zz) + boatH * 0.42 + 0.08, zz);
+      boat.add(new THREE.Mesh(hullGeo, hullMat));
+      // gunwale capping along both sides
+      for (const sx of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, boatLen * 0.94), woodMat);
+        cap.position.set(sx * boatBeam / 2 * 0.94, 0.02, 0);
+        boat.add(cap);
+      }
+      // thwarts (benches)
+      for (const dz of [-0.28, 0, 0.28]) {
+        const th = new THREE.Mesh(new THREE.BoxGeometry(boatBeam * 0.82, 0.08, 0.32), woodMat);
+        th.position.set(0, -boatDepth * 0.28, dz * boatLen);
+        boat.add(th);
+      }
+      // keel skids and chocks (blocks between boat and deck)
+      for (const dz of [-0.3, 0.3]) {
+        const blk = new THREE.Mesh(new THREE.BoxGeometry(boatBeam * 0.55, 0.3, 0.5), woodMat);
+        blk.position.set(0, -boatDepth * 0.78, dz * boatLen);
+        boat.add(blk);
+      }
+      boat.position.set(s * (hb(zz) - boatBeam * 0.72), deckY(zz) + boatDepth * 0.9 + 0.32, zz);
       boat.traverse((c) => { if (c instanceof THREE.Mesh) { c.castShadow = true; c.receiveShadow = true; } });
       g.add(boat);
     }

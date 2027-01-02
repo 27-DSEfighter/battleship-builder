@@ -140,11 +140,14 @@ void main() {
     vec2 lp = vec2(cy * rel.x - sy * rel.y, sy * rel.x + cy * rel.y);
     float L = uShipDim.x, B = uShipDim.y, H = uShipDim.z, sp = uShip.w;
     float u = clamp(lp.y / (L * 0.5), -1.0, 1.0);
-    float halfB = B * 0.5 * sqrt(max(0.0, 1.0 - u * u)) * (u < 0.0 ? 1.0 : 1.0);
+    // nothing of the hull-relative foam may exist beyond the bow or the stern (otherwise the centreline
+    // band runs away to the horizon as a thin white line, because halfB is zero outside the hull length)
+    float inHull = 1.0 - smoothstep(0.96, 1.0, abs(lp.y) / (L * 0.5));
+    float halfB = B * 0.5 * sqrt(max(0.0, 1.0 - u * u));
     // distance from the waterline hull line (approximate: elliptical plan curve)
     float dHull = abs(lp.x) - halfB * 0.92;
     // hull-side band: thin foam hugging the hull only when the ship is making way
-    float sideBand = smoothstep(0.9 * sp + 0.25, 0.0, dHull) * smoothstep(0.02, 0.25, sp);
+    float sideBand = smoothstep(0.9 * sp + 0.25, 0.0, dHull) * smoothstep(0.02, 0.25, sp) * inHull;
     float bow = smoothstep(L * 0.5 + 1.2 + 4.0 * sp, L * 0.5 - 2.0, lp.y) * smoothstep(L * 0.5 - 12.0, L * 0.5 - 1.0, lp.y);
     float bowW = bow * smoothstep(4.0 * sp + 0.6, 0.0, dHull);
     // Kelvin wake: the narrow divergent V-wave from the stem, opening astern at ~19 degrees
