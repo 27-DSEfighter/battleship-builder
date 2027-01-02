@@ -62,7 +62,8 @@ export function hullWidthScale(hull: HullParams, y: number) {
 function flareAt(hull: HullParams, z: number, y: number) {
   const half = hull.length / 2, s = (z - half * 0.42) / (half * 0.58);
   if (s <= 0) return 0;
-  const t = Math.pow(Math.min(1, s), 2.2);
+  // the flare fades to zero at the stem itself, so the two sides close on the centreline and the bow needs no cap
+  const t = Math.pow(Math.max(0, 1 - Math.min(1, s)), 0.8) * Math.min(1, s / 0.25);
   const up = Math.max(0, (y - hull.height * 0.2) / (hull.height * 0.8));
   const rise = Math.max(0, 1 - y / (hull.height * 0.32));
   return (hull.beam * 0.09) * t * (0.35 + 0.65 * Math.min(1, up + rise * 0.9));
