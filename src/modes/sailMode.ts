@@ -259,8 +259,9 @@ export function createSail(
   return {
     /** 供海面著色器取用：船位、偏航、航速比、船體尺寸 */
     shipInfo() {
-      const maxS = Math.max(0.1, stats?.maxSpeedMs ?? 1);
-      return { x: ship.position.x, z: ship.position.z, yaw, speed: Math.min(1, Math.abs(speed) / maxS), length, beam: hull.beam, height: hull.height, sailing: active };
+      if (!active || !stats || !hull) return { x: ship.position.x, z: ship.position.z, yaw, speed: 0, length: 100, beam: 20, height: 10, sailing: false };
+      const maxS = Math.max(0.1, stats.maxSpeedMs);
+      return { x: ship.position.x, z: ship.position.z, yaw, speed: Math.min(1, Math.abs(speed) / maxS), length, beam: hull.beam, height: hull.height, sailing: true };
     },
     update(dt: number) {
       clock += dt;
