@@ -22,7 +22,7 @@ const rustHook = {
 export const MAT = {
   grey: paint( { metres: 2.2, local: true, tint: '#cfdde6', rough: .44, bump: .8, vary: .24, key: 'partGrey', hook: rustHook }),
   dark: paint( { metres: 1.9, local: true, tint: '#343b41', rough: .52, bump: .8, vary: .26, key: 'partDark', hook: rustHook }),
-  red: paint( { metres: 2.4, local: true, tint: '#8a4038', rough: .58, bump: .9, vary: .26, key: 'partRed', hook: rustHook }),
+  red: paint( { metres: 2.4, local: true, tint: '#63302a', rough: .62, bump: .9, vary: .26, key: 'partRed', hook: rustHook }),
   casing: paint( { metres: 2.0, local: true, tint: '#c6d4dd', rough: .44, bump: .8, vary: .24, key: 'partCasing', hook: rustHook }),
   deck: paint( { metres: 2.0, local: true, tint: '#9aa2a6', rough: .5, bump: .8, vary: .28, key: 'partDeck', hook: rustHook }),
   black: new THREE.MeshStandardMaterial({ color: '#07090b', roughness: .92, metalness: .1 }),
@@ -367,6 +367,27 @@ function bridge(armored: boolean) {
   return g;
 }
 
+// funnel-top soot: soft dark band fading downward with faint vertical smoke streaks (alpha map)
+let sootMap: THREE.CanvasTexture | null = null;
+function sootTexture() {
+  if (sootMap) return sootMap;
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  const x = c.getContext('2d')!, img = x.createImageData(64, 64);
+  for (let y = 0; y < 64; y++) for (let xx = 0; xx < 64; xx++) {
+    const v = y / 63, u = xx / 63; // v=0 top of the band
+    const streak = 0.72 + 0.28 * Math.sin(u * Math.PI * 2 * 9 + Math.sin(u * 37) * 2.2) * Math.sin(u * Math.PI * 2 * 23 + 0.7);
+    const a = Math.pow(1 - v, 2.4) * (0.62 + 0.38 * streak) * smooth(0.02, 0.10, v);
+    const g = Math.round(255 * Math.max(0, Math.min(1, a * 1.2)));
+    const k = (y * 64 + xx) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = g; img.data[k + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  c.style.cssText = '';
+  function smooth(a: number, b: number, t: number) { const s = Math.max(0, Math.min(1, (t - a) / (b - a))); return s * s * (3 - 2 * s); }
+  sootMap = new THREE.CanvasTexture(c); sootMap.wrapS = THREE.RepeatWrapping; sootMap.wrapT = THREE.ClampToEdgeWrapping;
+  return sootMap;
+}
+const sootMat = new THREE.MeshStandardMaterial({ color: '#0d0e10', alphaMap: null, transparent: true, depthWrite: false, roughness: .95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
 // ---- funnel: casing base, raked lathe funnel, black top, steam pipes, guy wires
 function funnel(rBase: number, rTop: number, topY: number, casing: [number, number, number, number, number], mat: THREE.Material, zOff = 0, xOff = 0) {
   const g = new THREE.Group();
@@ -393,6 +414,10 @@ function funnel(rBase: number, rTop: number, topY: number, casing: [number, numb
   for (let i = 0; i < 12; i++) darkG.push(withCrown(new THREE.BoxGeometry(0.55, 0.05, 0.07).translate(xOff + 0.3, y0 + 0.6 + i * 0.55, zOff - (rBase + (rTop - rBase) * ((0.6 + i * 0.55) / (yTop - y0))) - 0.06)));
   mesh(mergeGeos(paint), mat, g);
   mesh(mergeGeos(darkG), MAT.dark, g);
+  // soot blackening: a soft dark band round the top rim of the funnel, fading out downward
+  const sm = sootMat.clone(); sm.alphaMap = sootTexture();
+  const soot = new THREE.Mesh(new THREE.CylinderGeometry(rTop * 0.99 + 0.05, rTop * 0.97 + 0.05, 2.4, 24, 1, true).translate(xOff, yTop + 1.36 - 1.2, zOff), sm);
+  soot.renderOrder = 2; g.add(soot);
   // smoke outlet node: the funnel mouth in the part's own space (the sail loop sprays funnel smoke from here)
   const stack = new THREE.Object3D(); stack.name = 'stack'; stack.position.set(xOff, yTop + 1.3, zOff); g.add(stack);
   return g;

@@ -24,9 +24,19 @@ const deckHook = {
   color: `{ float v = vn(vWp.xz * .21 + 4.) * .6 + vn(vWp.xz * .9) * .4; diffuseColor.rgb *= .78 + .36 * v; float worn = smoothstep(.55, .9, vn(vec2(vWp.x * .09, vWp.z * .05) + 9.)); diffuseColor.rgb *= mix(1., .8, worn); }`,
 };
 
+// 水線附近的淡淡青苔／水垢帶：只在浪打的吃水線上下幾十公分，帶雜訊與不規則邊緣
+const scumHook = {
+  pars: 'uniform float uDraft, uDeck;',
+  color: `{ float edge = (vn(vec2(vWp.z * .55, vWp.y * 1.6)) - .5) * 0.55;
+    float scum = smoothstep(uDraft + 0.55, uDraft - 0.05, vWp.y + edge) * smoothstep(uDraft - 1.9, uDraft - 0.5, vWp.y + edge);
+    float n = vn(vec2(vWp.z * .8 + 3., vWp.y * 2.4));
+    vec3 algae = diffuseColor.rgb * vec3(.58, .68, .56) + vec3(.012, .020, .012);
+    diffuseColor.rgb = mix(diffuseColor.rgb, algae, scum * (.50 + .35 * n)); }`,
+};
 const upperMat = paint( { metres: 2.8, local: true, tint: '#d4e0e7', rough: .46, bump: 1.0, vary: .28, key: 'hullUpper', uniforms: U, hook: hullHook });
-const bandMat = paint( { metres: 1.9, local: true, tint: '#1a1e21', rough: .5, bump: 1.0, vary: .3, key: 'hullBand', uniforms: U });
-const bottomMat = paint( { metres: 2.3, local: true, tint: '#7a342b', rough: .7, bump: 1.0, vary: .3, key: 'hullBottom', uniforms: U });
+const bandMat = paint( { metres: 1.9, local: true, tint: '#1a1e21', rough: .5, bump: 1.0, vary: .3, key: 'hullBand', uniforms: U, hook: scumHook });
+// 暗紅的防污漆（oxide red），比之前的鮭魚紅沉穩
+const bottomMat = paint( { metres: 2.3, local: true, tint: '#5a2a22', rough: .72, bump: 1.0, vary: .3, key: 'hullBottom', uniforms: U, hook: scumHook });
 const deckMat = surface('wood_floor_worn', { metres: 2.6, local: true, tint: '#b3b89e', rough: .5, bump: 1.0, vary: .3, key: 'hullDeck', hook: deckHook });
 const gridMat = new THREE.LineBasicMaterial({ color: '#2c251c', transparent: true, opacity: .5 });
 const railMat = new THREE.MeshStandardMaterial({ color: '#3d4348', roughness: .6, metalness: .55 });
@@ -293,6 +303,50 @@ function deckDetail(hull: HullParams, H: number, draft: number): THREE.Group {
     const hw = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.1, 14).rotateZ(Math.PI / 2), blackMat);
     hw.position.set(s * (wAt(hy, zz) + 0.03), hy, zz + 0.4);
     g.add(hw);
+  }
+
+  // ---- 輕微舊化貼花：錨鏈孔下方與甲板排水孔往下流的淡淡鏽痕（貼著船舷曲面的半透明條帶）
+  {
+    const rc = document.createElement('canvas'); rc.width = 32; rc.height = 128;
+    const rx = rc.getContext('2d')!, rimg = rx.createImageData(32, 128);
+    for (let y = 0; y < 128; y++) for (let xx = 0; xx < 32; xx++) {
+      const v = y / 127, u = xx / 31;
+      const streak = 0.55 + 0.45 * Math.sin(u * 37.0 + Math.sin(u * 11.0) * 3.0) * Math.sin(u * 13.0 + 1.0);
+      const a = Math.pow(1 - v, 1.6) * streak * Math.min(1, v * 14 + 0.5);
+      const k = (y * 32 + xx) * 4;
+      rimg.data[k] = 92; rimg.data[k + 1] = 52; rimg.data[k + 2] = 28; rimg.data[k + 3] = Math.max(0, Math.min(255, a * 235));
+    }
+    rx.putImageData(rimg, 0, 0);
+    const rustTex = new THREE.CanvasTexture(rc); rustTex.colorSpace = THREE.SRGBColorSpace;
+    const rustMat = new THREE.MeshStandardMaterial({ map: rustTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 1, metalness: 0, opacity: 0.78, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const streak = (s: number, zz: number, yTop: number, len: number, w: number) => {
+      const rows = 7, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+      for (let j = 0; j < rows; j++) {
+        const y = yTop - (len * j) / (rows - 1);
+        const x = s * (wAt(Math.max(0, Math.min(H, y)), zz) + 0.035);
+        pos.push(x, y, zz - w / 2, x, y, zz + w / 2);
+        uv.push(0, j / (rows - 1), 1, j / (rows - 1));
+      }
+      for (let j = 0; j < rows - 1; j++) { const a = j * 2; if (s > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      const m = new THREE.Mesh(geo, rustMat); m.renderOrder = 1; g.add(m);
+    };
+    for (const s of [-1, 1]) {
+      // below the hawse pipes
+      const hz = half - 7.5 + 0.4, hy = deckY(hz) - 0.65;
+      streak(s, hz, hy - 0.3, 3.4, 0.9);
+      streak(s, hz + 0.3, hy - 0.3, 2.0, 0.5);
+      // deck scuppers (deck drains) spaced along the side, below the deck edge
+      let k = 0;
+      for (let zz = -half + 15; zz < half - 15; zz += 6.8, k++) {
+        const r1 = Math.abs(Math.sin(zz * 12.9898) * 43758.5453) % 1, r2 = Math.abs(Math.sin(zz * 78.233) * 12543.21) % 1;
+        if (r1 < 0.25) continue;
+        streak(s, zz, deckY(zz) - 0.45, 0.9 + r2 * 1.3, 0.38 + r1 * 0.22);
+      }
+    }
   }
 
   // ---- bollards (pairs) and capstan

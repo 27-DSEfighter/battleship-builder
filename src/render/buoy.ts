@@ -1,5 +1,34 @@
 import * as THREE from 'three';
 
+// ripple + foam collar drawn on the water round the buoy's waterline (slow concentric rings, faint foam at the float)
+let ringGeo: THREE.PlaneGeometry | null = null;
+function waterRing() {
+  ringGeo ??= new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2);
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { uT: { value: 0 }, uCol: { value: new THREE.Color(0.78, 0.83, 0.86) } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform float uT; uniform vec3 uCol; varying vec2 vUv;
+      float h(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
+      void main(){
+        float r = length(vUv - 0.5) * 2.0;
+        if (r > 1.0) discard;
+        float ang = atan(vUv.y - 0.5, vUv.x - 0.5);
+        float rings = sin(r * 30.0 + sin(ang * 3.0 + uT * 0.4) * 0.6 - uT * 1.9);
+        float ring = smoothstep(0.55, 0.95, rings) * (1.0 - r) * (1.0 - r);
+        float nz = n(vec2(vUv.x * 26.0 + uT * 0.2, vUv.y * 26.0 - uT * 0.15));
+        float collar = smoothstep(0.36, 0.27, r) * smoothstep(0.16, 0.26, r) * (0.45 + 0.55 * nz);
+        float a = clamp(ring * (0.28 + 0.28 * nz) + collar * 0.8, 0.0, 1.0);
+        if (a < 0.004) discard;
+        gl_FragColor = vec4(uCol * (0.8 + 0.2 * nz), a * 0.7);
+      }`,
+  });
+  const mesh = new THREE.Mesh(ringGeo, mat);
+  mesh.position.y = 0.07; mesh.renderOrder = 3;
+  return mesh;
+}
+
 // a real navigation buoy for the target range: red float drum, black waterline band, lattice tower, topmarks and a lamp that blooms (53/86)
 export function makeBuoy() {
   const g = new THREE.Group();
@@ -36,5 +65,8 @@ export function makeBuoy() {
   add(new THREE.ConeGeometry(0.42, 0.75, 12), red, 0, 10.1, 0);
   add(new THREE.ConeGeometry(0.42, 0.75, 12), red, 0, 11.0, 0);
   add(new THREE.CylinderGeometry(0.05, 0.05, 1.2, 6), steel, 0, 10.2, 0);
+  const ripple = waterRing();
+  g.add(ripple);
+  g.userData.ringMat = ripple.material;
   return g;
 }

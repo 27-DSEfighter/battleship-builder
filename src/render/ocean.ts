@@ -44,7 +44,8 @@ void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vec2 p = wp.xz;
   vec3 d = vec3(0.0);
-  for (int i = 0; i < 3; i++) {
+  // 6 Gerstner waves, directions spread around the wind and lengths in non-harmonic ratios, so the crests never line up in stripes
+  for (int i = 0; i < 6; i++) {
     vec4 a = uWA[i]; vec2 b = uWB[i];
     float th = a.z * dot(a.xy, p) - b.x * uTime;
     float c = cos(th), s = sin(th);
@@ -58,7 +59,7 @@ void main() {
 }`;
 
 const FRAG = /* glsl */ `
-uniform float uTime;
+uniform float uTime, uFog;
 uniform vec4 uWA[6];
 uniform vec2 uWB[6];
 uniform sampler2D tSky, tRing, tRip;
@@ -78,8 +79,8 @@ vec3 skyCol(vec3 r) {
 vec3 ringCol(vec3 r) { return texture2D(tRing, vec2(atan(r.z, r.x) / 6.2831853 + 0.5, 0.5)).rgb * uSkyI; }
 
 void main() {
-  float Sxx = 0., Szz = 0., Sxz = 0., Bx = 0., Bz = 0., hgt = 0.;
-  for (int i = 0; i < 4; i++) {
+  float Sxx = 0., Szz = 0., Sxz = 0., Bx = 0., Bz = 0., hgt = 0., hBig = 0.;
+  for (int i = 0; i < 6; i++) {
     vec4 a = uWA[i]; vec2 b = uWB[i];
     float th = a.z * dot(a.xy, vXZ) - b.x * uTime;
     float s = sin(th), c = cos(th);
@@ -87,21 +88,28 @@ void main() {
     Sxx += qak * a.x * a.x * s; Szz += qak * a.y * a.y * s; Sxz += qak * a.x * a.y * s;
     Bx += a.w * a.z * a.x * c; Bz += a.w * a.z * a.y * c;
     hgt += a.w * s;
+    if (i < 3) hBig += a.w * s;
   }
   vec3 Tx = vec3(1. - Sxx, Bx, -Sxz), Tz = vec3(-Sxz, Bz, 1. - Szz);
-  vec3 N = normalize(cross(Tz, Tx));
+  vec3 Nw = normalize(cross(Tz, Tx));
 
-  // fine ripples from a tiling texture: two layers sliding against each other, fading with distance
   float dist = length(vW - cameraPosition);
-  float rf = exp(-dist / 380.0);
-  vec4 r1 = texture2D(tRip, vXZ * 0.045 + vec2(0.31, 0.18) * uTime);
-  vec4 r2 = texture2D(tRip, vXZ * 0.127 + vec2(-0.21, 0.36) * uTime + 0.37);
-  vec2 rg = ((r1.rg - 0.5) + (r2.rg - 0.5) * 0.55) * 2.0;
-  N = normalize(N + vec3(rg.x, 0., rg.y) * 0.42 * rf);
+  // wave normals ease towards flat with distance: the dense stripe pattern (and its moire) is gone long before the horizon
+  float nfade = mix(0.16, 1.0, smoothstep(1500.0, 140.0, dist));
+  vec3 N = normalize(vec3(Nw.x * nfade, Nw.y, Nw.z * nfade));
+
+  // fine wind ripples: two detail layers at different scales and rotations, scrolling at different speeds, broken up and faded with distance
+  float c1 = cos(0.62), s1 = sin(0.62), c2 = cos(-1.07), s2 = sin(-1.07);
+  vec2 uv1 = mat2(c1, -s1, s1, c1) * vXZ * 0.047 + vec2(0.026, 0.010) * uTime;
+  vec2 uv2 = mat2(c2, -s2, s2, c2) * vXZ * 0.131 + vec2(-0.017, 0.031) * uTime + 0.37;
+  vec4 r1 = texture2D(tRip, uv1), r2 = texture2D(tRip, uv2);
+  float rf = exp(-dist / 320.0) * smoothstep(1700.0, 350.0, dist);
+  vec2 rg = ((r1.rg - 0.5) + (r2.rg - 0.5) * 0.6) * 2.0;
+  N = normalize(N + vec3(rg.x, 0., rg.y) * 0.55 * rf);
 
   vec3 V = normalize(cameraPosition - vW);
   float NdV = max(dot(N, V), 0.0);
-  float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);
+  float F = 0.02 + 0.98 * pow(1.0 - NdV, 5.0);   // steep look-down = deep body colour, glancing = sky mirror
   vec3 R = reflect(-V, N);
   R.y = max(R.y, 0.015); R = normalize(R);
 
@@ -126,39 +134,52 @@ void main() {
 
   vec3 col = mix(body, refl, F) + spec;
 
-  // thin whitecaps only on the highest crests, gone far away where they would alias
-  float fn = r1.b * 0.55 + r2.b * 0.45;
-  float foam = smoothstep(0.62, 0.86, hn + (fn - 0.5) * 0.55) * smoothstep(1100.0, 220.0, dist);
+  // whitecaps: only where the big swell crests are actually high and steep (masked by ripple noise), none far away
+  float fn = r1.b * 0.6 + r2.b * 0.4;
+  float hB = clamp(hBig / 1.45, -1., 1.);
+  float slope = length(vec2(Bx, Bz));
+  // low-frequency smooth noise (no tiling cells) decides where a crest breaks: sparse patches on the highest crests only
+  float brk = n2(vXZ * 0.085 + vec2(uTime * 0.04, -uTime * 0.025)) * 0.65 + n2(vXZ * 0.21 - 7.3) * 0.35;
+  float foam = smoothstep(0.90, 1.10, hB + (brk - 0.5) * 0.34) * smoothstep(0.10, 0.26, slope);
+  foam *= (0.30 + 0.70 * smoothstep(0.30, 0.70, brk)) * smoothstep(1000.0, 160.0, dist);
   vec3 foamCol = (uSkyAvg * uEnvI * 0.85 + uSunCol * uSunPow * 0.15) * 0.9;
 
-  // ---- ship-relative water: hull-side foam, bow wave and propeller wash, all in the ship's own frame
+  // ---- ship-relative water: hull-side foam, bow cushion wave, Kelvin wake, propeller wash (in the ship's own frame)
   float shipFoam = 0.0;
   if (uShipDim.w > 0.5) {
     float cy = cos(uShip.z), sy = sin(uShip.z);
     vec2 rel = vXZ - uShip.xy;
-    // ship-local: lz along the keel (+z bow), lx across
-    vec2 lp = vec2(cy * rel.x - sy * rel.y, sy * rel.x + cy * rel.y);
-    float L = uShipDim.x, B = uShipDim.y, H = uShipDim.z, sp = uShip.w;
+    vec2 lp = vec2(cy * rel.x - sy * rel.y, sy * rel.x + cy * rel.y);   // +y along the keel toward the bow, x across
+    float L = uShipDim.x, B = uShipDim.y, sp = uShip.w;
     float u = clamp(lp.y / (L * 0.5), -1.0, 1.0);
-    // nothing of the hull-relative foam may exist beyond the bow or the stern (otherwise the centreline
-    // band runs away to the horizon as a thin white line, because halfB is zero outside the hull length)
     float inHull = 1.0 - smoothstep(0.96, 1.0, abs(lp.y) / (L * 0.5));
     float halfB = B * 0.5 * sqrt(max(0.0, 1.0 - u * u));
-    // distance from the waterline hull line (approximate: elliptical plan curve)
     float dHull = abs(lp.x) - halfB * 0.92;
-    // hull-side band: thin foam hugging the hull only when the ship is making way
     float sideBand = smoothstep(0.9 * sp + 0.25, 0.0, dHull) * smoothstep(0.02, 0.25, sp) * inHull;
     float bow = smoothstep(L * 0.5 + 1.2 + 4.0 * sp, L * 0.5 - 2.0, lp.y) * smoothstep(L * 0.5 - 12.0, L * 0.5 - 1.0, lp.y);
     float bowW = bow * smoothstep(4.0 * sp + 0.6, 0.0, dHull);
-    // Kelvin wake: the narrow divergent V-wave from the stem, opening astern at ~19 degrees
-    float aft = (L * 0.5 - lp.y);
-    float vW = smoothstep(0.9 + 1.4 * sp, 0.0, abs(abs(lp.x) - aft * 0.34)) * smoothstep(2.0, 16.0, aft) * smoothstep(L * 1.05, L * 0.4, aft);
-    float prop = smoothstep(-L * 0.5 + 0.5, -L * 0.5 - 1.0, lp.y) * smoothstep(-L * 0.5 - 12.0, -L * 0.5 - 1.0, lp.y) * smoothstep(1.6 + 1.6 * sp, 0.0, abs(lp.x)) * (0.15 + 0.85 * sp);
-    shipFoam = max(max(sideBand * (0.35 + 0.55 * sp), bowW * (0.25 + 0.75 * sp)), max(vW * 0.5 * (0.2 + 0.8 * sp), prop * 0.7));
+    // bow cushion wave: a bright foam crescent pushed up around the stem, strongest at speed
+    float rad = length(vec2(lp.x, lp.y - (L * 0.5 - 2.5)));
+    float cushion = smoothstep(2.8 + 6.0 * sp, 0.4, rad) * smoothstep(L * 0.5 + 2.8 * sp + 2.2, L * 0.5 - 1.0, lp.y) * smoothstep(0.04, 0.32, sp);
+    cushion *= 0.62 + 0.38 * fn;
+    // Kelvin wake arms from the stem, half-angle ~19.5 deg, widening and breaking up astern
+    float aft = L * 0.5 - lp.y;
+    float armW = 1.0 + 0.035 * aft;
+    float vW = smoothstep(armW, 0.0, abs(abs(lp.x) - aft * 0.354)) * smoothstep(1.5, 8.0, aft) * smoothstep(L * 1.7, L * 0.6, aft);
+    vW *= (0.35 + 0.65 * fn) * smoothstep(0.03, 0.22, sp);
+    // propeller wash: dense churned core just behind the stern
+    float prop = smoothstep(-L * 0.5 + 0.5, -L * 0.5 - 1.0, lp.y) * smoothstep(-L * 0.5 - 26.0, -L * 0.5 - 1.0, lp.y) * smoothstep(2.2 + 2.0 * sp, 0.0, abs(lp.x)) * (0.15 + 0.85 * sp);
+    prop *= 0.45 + 0.55 * fn;
+    shipFoam = max(max(sideBand * (0.35 + 0.55 * sp), bowW * (0.25 + 0.75 * sp)), max(cushion * 0.95 * (0.25 + 0.75 * sp), max(vW * 0.55, prop * 0.85)));
     shipFoam *= 0.55 + 0.45 * fn;
   }
-  foam = max(foam, clamp(shipFoam, 0.0, 1.0) * 0.7);
-  col = mix(col, foamCol, foam * 0.42);
+
+  // distance fog: the sea melts into the horizon colour of the current sky at the same rate as the scene fog
+  vec3 fogc = ringCol(normalize(vec3(-V.x, 0.015, -V.z)));
+  float fg = 1.0 - exp(-dist * uFog);
+  col = mix(col, fogc, clamp(fg, 0.0, 1.0));
+  col = mix(col, foamCol, clamp(foam, 0.0, 1.0) * 0.50);
+  col = mix(col, foamCol, clamp(shipFoam, 0.0, 1.0) * 0.62 * (1.0 - clamp(fg, 0.0, 1.0) * 0.8));
 
   col = min(col, vec3(4.5)); // cap the HDR glints so bloom stays a lamp glow, not a haze over the ship
   gl_FragColor = vec4(col, 1.0);
@@ -192,7 +213,7 @@ export function createOcean(segments: number, sun?: any, skyTex?: THREE.Texture)
     uSunDir: { value: sun ? sun.dir.clone() : new THREE.Vector3(0.5, 0.2, 0.8).normalize() },
     uSunCol: { value: sun ? sun.color.clone() : new THREE.Color(1, 1, 1) },
     uDeep: { value: new THREE.Color('#10343e') }, uCrest: { value: new THREE.Color('#3a7e79') },
-    uSkyAvg: { value: new THREE.Color(0.5, 0.55, 0.6) },
+    uSkyAvg: { value: new THREE.Color(0.5, 0.55, 0.6) }, uFog: { value: 0.00042 },
     uShip: { value: new THREE.Vector4(0, 0, 0, 0) },
     uShipDim: { value: new THREE.Vector4(100, 20, 10, 0) },
   };

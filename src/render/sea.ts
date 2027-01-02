@@ -1,8 +1,10 @@
 // 海面波表與高度取樣：ocean.ts（頂點位移）、wake.ts、fx.ts（水柱基座）共用同一組波，確保特效貼在水面上
 
 export const WIND = 0.46; // 風吹向 (+x, +z)
-const LEN = [70, 41, 23, 11, 6, 3];
-const OFF = [-38, -18, 0, 14, 28, 44].map((d) => (d * Math.PI) / 180);
+// first three = the swell that the hull rides (waveHeightAt); the rest are visual-only detail waves with
+// non-harmonic lengths and directions spread around the wind so the crests never form parallel stripes
+const LEN = [70, 41, 23, 10.7, 5.9, 3.1];
+const OFF = [-38, -18, 0, 67, -61, 29].map((d) => (d * Math.PI) / 180);
 const QSUM = 0.62, G = 9.81, HSCALE = 70;
 
 export interface Wave { dx: number; dz: number; k: number; A: number; Q: number; w: number; }
