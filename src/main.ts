@@ -44,9 +44,9 @@ async function boot() {
 
   const ship = new ShipEntity();
   scene.add(ocean.mesh, ship);
-  const spray = new Spray(scene, { max: 900, color: '#dce8ee', sun, size: 2.6 });
+  const spray = new Spray(scene, { max: q.sprayMax, color: '#dce8ee', sun, size: 2.6 });
   const wake = createWake(scene, sun);
-  const fx = createFx(scene, q.maxParticles, sun);
+  const fx = createFx(scene, q.maxParticles, sun, { puffs: q.maxParticles });
   fx.attachSpray(spray);
   const gulls = createGulls(scene, 14, sun);
   const mirror = new Mirror(renderer, scene, ship, { size: 128, height: 14 });
@@ -89,6 +89,11 @@ async function boot() {
     drydock.update();
     sail.update(dt);
     ocean.update(t, ship.position.x, ship.position.z);
+    {
+      const si = sail.shipInfo();
+      ocean.uniforms.uShip.value.set(si.x, si.z, si.yaw, si.speed);
+      ocean.uniforms.uShipDim.value.set(si.length, si.beam, si.height, si.sailing ? 1 : 0);
+    }
     tickFlags(t); tickFoam(t);
     controls.update();
     fx.update(dt);

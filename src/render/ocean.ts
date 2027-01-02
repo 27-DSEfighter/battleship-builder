@@ -1,19 +1,8 @@
 import * as THREE from 'three';
+import { WAVES } from './sea';
 
-// 6 Gerstner waves: length (m), direction offset from the wind (deg). Directions within 50 deg of the wind
-const WIND = 0.46; // wind blows toward (+x, +z): waves roll toward the camera under the sun
-const LEN = [70, 41, 23, 11, 6, 3];
-const OFF = [-38, -18, 0, 14, 28, 44].map((d) => (d * Math.PI) / 180);
-const QSUM = 0.62, G = 9.81, HSCALE = 70; // amplitude = length / HSCALE
-
-export function waveTable() {
-  const kA = LEN.map(() => (2 * Math.PI) / HSCALE);
-  const q = QSUM / kA.reduce((a, b) => a + b, 0);
-  return LEN.map((L, i) => {
-    const k = (2 * Math.PI) / L, a = Math.atan2(Math.sin(WIND + OFF[i]), Math.cos(WIND + OFF[i]));
-    return { dx: Math.cos(a), dz: Math.sin(a), k, A: L / HSCALE, Q: q, w: Math.sqrt(G * k) };
-  });
-}
+// 6 Gerstner waves: length (m), direction offset from the wind (deg). Table lives in sea.ts so effects can read the same heights
+export const waveTable = () => WAVES;
 
 /** tileable ripple texture: sum of band-limited sinusoids; rg = slope, b = height */
 function rippleTexture(n = 256) {
@@ -75,6 +64,8 @@ uniform vec2 uWB[6];
 uniform sampler2D tSky, tRing, tRip;
 uniform float uSkyRot, uSkyI, uEnvI, uSunPow;
 uniform vec3 uSunDir, uSunCol, uDeep, uCrest, uSkyAvg;
+// ship-relative foam: uShip = (x, z, yaw, speed 0..1), uShipDim = (length, beam, hull height, presence)
+uniform vec4 uShip, uShipDim;
 varying vec3 vW;
 varying vec2 vXZ;
 
@@ -139,6 +130,32 @@ void main() {
   float fn = r1.b * 0.55 + r2.b * 0.45;
   float foam = smoothstep(0.62, 0.86, hn + (fn - 0.5) * 0.55) * smoothstep(1100.0, 220.0, dist);
   vec3 foamCol = (uSkyAvg * uEnvI * 0.85 + uSunCol * uSunPow * 0.15) * 0.9;
+
+  // ---- ship-relative water: hull-side foam, bow wave and propeller wash, all in the ship's own frame
+  float shipFoam = 0.0;
+  if (uShipDim.w > 0.5) {
+    float cy = cos(uShip.z), sy = sin(uShip.z);
+    vec2 rel = vXZ - uShip.xy;
+    // ship-local: lz along the keel (+z bow), lx across
+    vec2 lp = vec2(cy * rel.x - sy * rel.y, sy * rel.x + cy * rel.y);
+    float L = uShipDim.x, B = uShipDim.y, H = uShipDim.z, sp = uShip.w;
+    float u = clamp(lp.y / (L * 0.5), -1.0, 1.0);
+    float halfB = B * 0.5 * sqrt(max(0.0, 1.0 - u * u)) * (u < 0.0 ? 1.0 : 1.0);
+    // distance from the waterline hull line (approximate: elliptical plan curve)
+    float dHull = abs(lp.x) - halfB * 0.92;
+    // hull-side band: foam hugging the hull, strongest just aft of the stem and around the propellers
+    float sideBand = smoothstep(1.6 * sp + 0.5, 0.0, dHull);
+    float bow = smoothstep(L * 0.5 + 1.5 + 5.0 * sp, L * 0.5 - 3.0, lp.y) * smoothstep(L * 0.5 - 12.0, L * 0.5 - 1.0, lp.y);
+    float bowW = bow * smoothstep(6.0 * sp + 1.0, 0.0, dHull) * 1.15;
+    // Kelso wake: the divergent V-wave from the stem, opening astern at ~19 degrees
+    float aft = (L * 0.5 - lp.y);
+    float vW = smoothstep(1.4 + 2.2 * sp, 0.0, abs(abs(lp.x) - aft * 0.34)) * smoothstep(0.0, 14.0, aft) * smoothstep(L * 1.15, L * 0.35, aft) * (0.35 + 0.65 * sp);
+    float prop = smoothstep(-L * 0.5 + 0.5, -L * 0.5 - 1.0, lp.y) * smoothstep(-L * 0.5 - 16.0, -L * 0.5 - 1.0, lp.y) * smoothstep(2.2 + 2.0 * sp, 0.0, abs(lp.x)) * (0.3 + 0.7 * sp);
+    // the same foam, lifted slightly toward the camera so the hull never sinks it into the water surface
+    shipFoam = max(max(sideBand * (0.25 + 0.75 * sp), bowW), max(vW * 0.7, prop * 0.85));
+    shipFoam *= 0.55 + 0.45 * fn;
+  }
+  foam = max(foam, clamp(shipFoam, 0.0, 1.0) * 0.85);
   col = mix(col, foamCol, foam * 0.42);
 
   col = min(col, vec3(4.5)); // cap the HDR glints so bloom stays a lamp glow, not a haze over the ship
@@ -174,6 +191,8 @@ export function createOcean(segments: number, sun?: any, skyTex?: THREE.Texture)
     uSunCol: { value: sun ? sun.color.clone() : new THREE.Color(1, 1, 1) },
     uDeep: { value: new THREE.Color('#10343e') }, uCrest: { value: new THREE.Color('#3a7e79') },
     uSkyAvg: { value: new THREE.Color(0.5, 0.55, 0.6) },
+    uShip: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uShipDim: { value: new THREE.Vector4(100, 20, 10, 0) },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, side: THREE.FrontSide });
   const mesh = new THREE.Mesh(geometry, material);

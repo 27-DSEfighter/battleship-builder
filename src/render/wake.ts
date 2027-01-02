@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waveTable } from './ocean';
+import { waveHeightAt } from './sea';
 
 // the foamy track the ship leaves: a ribbon that widens and fades over a minute, with a churned core and ragged edges
 export function createWake(scene: THREE.Scene, sun: any) {
@@ -78,7 +79,7 @@ export function createWake(scene: THREE.Scene, sun: any) {
       const n = Math.min(pts.length, MAX);
       for (let i = 0; i < n; i++) {
         const p = pts[i], a = Math.min(1, p.age / LIFE), w = p.w0 + p.age * 0.30;
-        const y = 0.30;
+        const y = waveHeightAt(p.x, p.z, t) + 0.28;
         pos.set([p.x + p.px * w, y, p.z + p.pz * w, p.x - p.px * w, y, p.z - p.pz * w], i * 6);
         uv.set([0, a, 1, a], i * 4);
         str[i * 2] = str[i * 2 + 1] = p.str;

@@ -89,7 +89,7 @@ class Puffs {
   life: number[] = [];
 }
 
-export function createFx(scene: THREE.Scene, limit: number, sun?: any) {
+export function createFx(scene: THREE.Scene, limit: number, sun?: any, opt: { puffs?: number } = {}) {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const x = c.getContext('2d')!;
@@ -99,18 +99,62 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any) {
   const map = new THREE.CanvasTexture(c);
   const pool: P[] = [];
   let next = 0, shake = 0;
-  limit = Math.max(limit, 400); // 避免黑煙和尾流搶走水花粒子
+  limit = Math.max(80, limit); // 品質設定決定精靈池大小（低階機上限下調）
   const colGeo = new THREE.CylinderGeometry(0.35, 1, 1, 10, 1, true).translate(0, 0.5, 0);
-  let columns: { m: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>; life: number }[] = [];
-  function column(p: THREE.Vector3) {
+  let columns: { m: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>; life: number; k: number }[] = [];
+  function column(p: THREE.Vector3, k: number, y: number) {
     const m = new THREE.Mesh(colGeo, new THREE.MeshBasicMaterial({ color: '#dfe9ee', transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.8 }));
-    m.position.set(p.x, 0, p.z);
+    m.position.set(p.x, y, p.z);
+    m.renderOrder = 3;
     scene.add(m);
-    columns.push({ m, life: 1.4 });
+    columns.push({ m, life: 1.4, k });
   }
   const remove = (c: (typeof columns)[number]) => { scene.remove(c.m); c.m.material.dispose(); };
 
-  const puffs = new Puffs(scene, 420, sun);
+  // 落彈泡沫圈：一圈帶噪聲的白色泡沫，從落點向外擴散後淡出
+  const ringGeo = (() => {
+    const seg = 48, rIn = 0.55, rOut = 1, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2, c0 = Math.cos(a), s0 = Math.sin(a);
+      pos.push(c0 * rIn, 0, s0 * rIn, c0 * rOut, 0, s0 * rOut);
+      uv.push(i / seg, 0, i / seg, 1);
+    }
+    for (let i = 0; i < seg; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    return g;
+  })();
+  const ringMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { uO: { value: 0.9 }, uT: { value: 0 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
+    fragmentShader: `uniform float uO, uT; varying vec2 vUv;
+      float h(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
+      void main(){
+        float f = n(vec2(vUv.x * 46.0, vUv.y * 3.0 + uT)) * .6 + n(vec2(vUv.x * 110.0 + 3., vUv.y * 6.0)) * .4;
+        float band = smoothstep(0.0, .22, vUv.y) * smoothstep(1.0, .55, vUv.y);
+        float a = band * (0.35 + 0.65 * f) * uO;
+        if (a < .004) discard;
+        gl_FragColor = vec4(vec3(.86, .90, .92) * (0.82 + 0.2 * f), a * 0.55);
+      }`,
+  });
+  type Ring = { m: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; life: number; k: number };
+  let rings: Ring[] = [];
+  function ring(p: THREE.Vector3, k: number, y: number) {
+    const m = new THREE.Mesh(ringGeo, ringMat.clone());
+    m.position.set(p.x, y + 0.06, p.z);
+    m.renderOrder = 3;
+    m.scale.setScalar(4.5 * k);
+    m.visible = true;
+    scene.add(m);
+    rings.push({ m, life: 2.6, k });
+  }
+  const removeRing = (r: Ring) => { scene.remove(r.m); r.m.material.dispose(); };
+
+  const puffs = new Puffs(scene, Math.max(120, Math.min(420, opt.puffs ?? limit * 2)), sun);
   const wind = new THREE.Vector3(2.4, 0, 0.2);
   let spray: { emit(at: THREE.Vector3, vel: { x: number; y: number; z: number }, amount?: number): void } | null = null;
 
@@ -145,11 +189,15 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any) {
       emit(p, '#ffc066', 6, 0.16, 14, 30, 6, 1.5, 0, 1, true); emit(p, '#ffe2b0', 3, 0.12, 6, 12, 3, 1, 0, 1, true); emit(p, '#8d8780', 4, 1.6, 4, 14, 8, 2, 0, 0.6);
       for (let i = 0; i < 5; i++) puffs.emit(p, tmp.set((Math.random() - 0.5) * 6, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 6), 2.2 + Math.random() * 1.5, 1.2, 7 + Math.random() * 4, [0.42, 0.40, 0.38], -0.3);
     },
-    splash(p: THREE.Vector3) {
-      column(p);
-      for (let i = 0; i < 16; i++) puffs.emit(tmp.set(p.x + (Math.random() - 0.5) * 4, 0.5, p.z + (Math.random() - 0.5) * 4), tmp.clone().set((Math.random() - 0.5) * 5, 9 + Math.random() * 13, (Math.random() - 0.5) * 5), 1.5 + Math.random() * 1.4, 1.6, 9 + Math.random() * 8, foam, 9.5);
-      if (spray) for (let i = 0; i < 6; i++) spray.emit(tmp.set(p.x + (Math.random() - 0.5) * 3, 0.3, p.z + (Math.random() - 0.5) * 3), { x: (Math.random() - 0.5) * 6, y: 10 + Math.random() * 8, z: (Math.random() - 0.5) * 6 }, 0.6);
-      emit(p, '#ffffff', 22, 1.8, 6, 14, 10, 30, 30, 0.8);
+    /** 落彈水柱：calibre = 砲管口徑（m），waveY = 觸水點當下的浪高 */
+    splash(p: THREE.Vector3, calibre = 0.2, waveY = 0) {
+      const k = Math.max(0.45, Math.min(2.4, calibre / 0.2));
+      const base = new THREE.Vector3(p.x, waveY, p.z);
+      column(base, k, waveY);
+      ring(base, k, waveY);
+      for (let i = 0; i < Math.round(10 + 6 * k); i++) puffs.emit(tmp.set(base.x + (Math.random() - 0.5) * 3 * k, waveY + 0.4, base.z + (Math.random() - 0.5) * 3 * k), tmp.clone().set((Math.random() - 0.5) * 5 * k, (9 + Math.random() * 13) * Math.sqrt(k), (Math.random() - 0.5) * 5 * k), 1.5 + Math.random() * 1.4, 1.2 * k, (7 + Math.random() * 6) * k, foam, 9.5);
+      if (spray) for (let i = 0; i < Math.round(3 + 3 * k); i++) spray.emit(tmp.set(base.x + (Math.random() - 0.5) * 3 * k, waveY + 0.3, base.z + (Math.random() - 0.5) * 3 * k), { x: (Math.random() - 0.5) * 6 * k, y: (10 + Math.random() * 8) * Math.sqrt(k), z: (Math.random() - 0.5) * 6 * k }, Math.min(1, 0.5 * k));
+      emit(base, '#ffffff', Math.round(14 + 6 * k), 1.8, 4 + 2 * k, (10 + 4 * k) * k, 10 * k, 12 + 24 * Math.sqrt(k), 30, 0.8);
     },
     sparks(p: THREE.Vector3) { emit(p, '#ffcf5a', 18, 0.8, 2.5, 0.5, 40, 16, 35, 1, true); emit(p, '#ff6a1f', 3, 0.4, 8, 20, 4, 2, 0, 1, true); emit(p, '#333', 4, 2, 5, 14, 6, 4, 0, 0.6); },
     /** foam line (torpedo wake, prop wash): thin white puffs on the water */
@@ -163,9 +211,18 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any) {
       columns = columns.filter((c) => {
         c.life -= dt;
         if (c.life <= 0) { remove(c); return false; }
-        const k = 1 - c.life / 1.4;
-        c.m.scale.set(3 + k * 3, 1 + 26 * Math.sin(Math.PI * k), 3 + k * 3);
+        const k = 1 - c.life / 1.4, s = c.k;
+        c.m.scale.set((2.5 + k * 2.5) * s, (1 + 26 * Math.sin(Math.PI * k)) * s, (2.5 + k * 2.5) * s);
         c.m.material.opacity = 0.8 * (1 - k * k);
+        return true;
+      });
+      rings = rings.filter((r) => {
+        r.life -= dt;
+        const a = 1 - r.life / 2.6;
+        if (r.life <= 0) { removeRing(r); return false; }
+        r.m.scale.setScalar((3.2 + a * 7.5) * r.k);
+        r.m.material.uniforms.uO.value = 0.9 * (1 - a) * (1 - a);
+        r.m.material.uniforms.uT.value += dt * 0.5;
         return true;
       });
       puffs.update(dt, wind);
@@ -180,7 +237,7 @@ export function createFx(scene: THREE.Scene, limit: number, sun?: any) {
         p.s.visible = p.life > 0;
       }
     },
-    clear() { columns.forEach(remove); columns = []; pool.forEach((p) => { p.life = 0; p.s.visible = false; }); puffs.d.fill(0); },
+    clear() { columns.forEach(remove); columns = []; rings.forEach(removeRing); rings = []; pool.forEach((p) => { p.life = 0; p.s.visible = false; }); puffs.d.fill(0); },
     offset: () => new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(shake),
   };
 }

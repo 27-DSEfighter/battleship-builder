@@ -13,11 +13,13 @@ import type { Fx } from '../render/fx';
 import { ShipEntity } from '../render/shipEntity';
 import { buildIsland, type IslandKit } from '../render/island';
 import { makeFlag } from '../render/hullBuilder';
+import { waveHeightAt } from '../render/sea';
 
 const G = 9.8, V = 80;
 interface Foe { data: Enemy; mesh: ShipEntity; length: number; beam: number; smoke: number; sea: SeaState; stats: ShipStats; hull: HullParams; }
 
 export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | null = null) {
+  const clock = { t: 0 };
   const root = new THREE.Group();
   scene.add(root);
   const mat = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true });
@@ -69,7 +71,8 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
     e.mesh.traverse((o) => {
       if (o.name !== 'barrels') return;
       for (const b of o.children) {
-        const p = o.localToWorld(new THREE.Vector3(b.position.x, 0, b.position.z * 2));
+        const mz = b.getObjectByName('muzzle');
+        const p = mz ? mz.getWorldPosition(new THREE.Vector3()) : o.localToWorld(new THREE.Vector3(b.position.x, 0, b.position.z * 2));
         const d = Math.min(dist * (1 + (rng() - 0.5) * 0.07), (V * V) / G), dir = aim + (rng() - 0.5) * 0.025;
         const vh = V * Math.cos(0.5 * Math.asin(Math.min(1, (G * d) / (V * V)))), t = Math.max(0.1, d / vh);
         const mesh = createShell();
@@ -77,7 +80,8 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         root.add(mesh);
         shells.push({ mesh, damage, v: new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - p.y) / t, Math.cos(dir) * vh) });
       }
-      fx.flash(o.localToWorld(new THREE.Vector3(0, 0, 7)));
+      const fz = o.children[0]?.getObjectByName('muzzle');
+      fx.flash(fz ? fz.getWorldPosition(new THREE.Vector3()) : o.localToWorld(new THREE.Vector3(0, 0, 7)));
     });
     sfx.gun(0.35);
   }
@@ -94,6 +98,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
       nextWave({ x: 0, z: 0 });
     },
     update(dt: number, player: Vec, vel: Vec, length: number, yaw: number): number {
+      clock.t += dt;
       if (mode === 'practice') return 0;
       for (let k = enemies.length - 1; k >= 0; k--) {
         const e = enemies[k], d = e.data, sea = e.sea;
@@ -127,7 +132,7 @@ export function createBattle(scene: THREE.Scene, fx: Fx, islandKit: IslandKit | 
         const hit = p.y < 10 && Math.abs(along) < length / 2 && Math.abs(side) < 12;
         if (hit) damage += s.damage;
         const land = p.y <= 0, rock = p.y < 30 && inIsland(p.x, p.z);
-        if (land) { fx.splash(p); sfx.splash(); }
+        if (land) { fx.splash(p, 0.2, waveHeightAt(p.x, p.z, clock.t)); sfx.splash(); }
         if (hit || rock) fx.sparks(p);
         if (hit || land || rock) { drop(s.mesh); shells.splice(i, 1); }
       }

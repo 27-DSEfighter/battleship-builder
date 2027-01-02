@@ -14,6 +14,7 @@ import { createBattle } from './battle';
 import { createSailHud, GUN_GROUPS } from '../ui/hudSail';
 import type { IslandKit } from '../render/island';
 import { makeBuoy } from '../render/buoy';
+import { waveHeightAt } from '../render/sea';
 
 export interface SailEnv {
   islandKit?: IslandKit | null;
@@ -22,6 +23,9 @@ export interface SailEnv {
 }
 
 const G = 9.8;
+
+/** 砲管口徑（公尺），只用於水柱大小分級，不影響任何數值 */
+const CALIBRE: Partial<Record<GunGroup, number>> = { heavy: 0.38, medium: 0.2, light: 0.127 };
 
 interface Gun { type: GunGroup; turret: THREE.Object3D; barrels: THREE.Object3D; arc: boolean[]; base: number; yaw: number; cool: number; reload: number; range: number; damage: number; }
 
@@ -59,7 +63,7 @@ export function createSail(
   const marker = new THREE.Mesh(new THREE.BoxGeometry(1, 0.3, 60).translate(0, 0, 110), basic('#f2b632'));
   world.add(marker);
 
-  const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3; torpedo: boolean }[] = [];
+  const shells: { mesh: THREE.Mesh; v: THREE.Vector3; damage: number; from: THREE.Vector3; torpedo: boolean; calibre: number }[] = [];
   const flashMat = basic('#ff8c1a');
   const effects: { mesh: THREE.Mesh; life: number; grow: number }[] = [];
   let report = '', capsizeTimer = 0;
@@ -167,7 +171,9 @@ export function createSail(
       g.barrels.updateMatrixWorld(true);
       const count = g.barrels.children.length; // 每根砲管一發
       for (const barrel of g.barrels.children) {
-        const from = g.barrels.localToWorld(new THREE.Vector3(barrel.position.x, 0, barrel.position.z * 2));
+        // fire point = the muzzle node at the bore end (falls back to the old rule for models without one)
+        const muzzle = barrel.getObjectByName('muzzle');
+        const from = muzzle ? muzzle.getWorldPosition(new THREE.Vector3()) : g.barrels.localToWorld(new THREE.Vector3(barrel.position.x, 0, barrel.position.z * 2));
         // 每發各自散布：射距 ±1.5%、方位 ±0.3°
         const d = range * (1 + (Math.random() - 0.5) * 0.03 * accuracy);
         const dir = g.yaw + yaw + (Math.random() - 0.5) * 0.0105 * accuracy;
@@ -181,12 +187,14 @@ export function createSail(
         const v = torpedo ? new THREE.Vector3(Math.sin(dir) * 35, 0, Math.cos(dir) * 35)
           : new THREE.Vector3(Math.sin(dir) * vh, (0.5 * G * t * t - from.y) / t, Math.cos(dir) * vh);
         if (torpedo) from.y = mesh.position.y = 0.8;
-        shells.push({ mesh, damage: Math.round(g.damage / count), from, torpedo, v });
+        shells.push({ mesh, damage: Math.round(g.damage / count), from, torpedo, calibre: CALIBRE[g.type] ?? 0.2, v });
       }
       g.cool = g.reload;
       if (g.type !== 'torpedo') {
         const size = Math.min(1, g.damage / 450);
-        fx.flash(g.barrels.localToWorld(new THREE.Vector3(0, 0, 7)));
+        const first = g.barrels.children[0];
+        const mz = first?.getObjectByName('muzzle');
+        fx.flash(mz ? mz.getWorldPosition(new THREE.Vector3()) : g.barrels.localToWorld(new THREE.Vector3(0, 0, 7)));
         fx.shake(size * 0.9);
         sfx.gun(size);
       }
@@ -249,6 +257,11 @@ export function createSail(
   addEventListener('blur', () => commands.setRudder(0));
 
   return {
+    /** 供海面著色器取用：船位、偏航、航速比、船體尺寸 */
+    shipInfo() {
+      const maxS = Math.max(0.1, stats?.maxSpeedMs ?? 1);
+      return { x: ship.position.x, z: ship.position.z, yaw, speed: Math.min(1, Math.abs(speed) / maxS), length, beam: hull.beam, height: hull.height, sailing: active };
+    },
     update(dt: number) {
       clock += dt;
       if (!active) { env.audio?.(dt, 0, 0, false, false); return; }
@@ -331,7 +344,12 @@ export function createSail(
           effect(sphere, flashMat, s.mesh.position, new THREE.Vector3(6, 6, 6), 20);
         }
         if (hit || s.mesh.position.y <= 0 || (s.torpedo && s.mesh.position.distanceTo(s.from) > 700)) {
-          if (!hit) { fx.splash(s.mesh.position); sfx.splash(); }
+          if (!hit) {
+            // water column sits on the wave surface at the actual touch point, size follows the calibre
+            const wy = waveHeightAt(s.mesh.position.x, s.mesh.position.z, clock);
+            fx.splash(s.mesh.position, s.calibre, wy);
+            sfx.splash();
+          }
           if (!hit) report = spot(s.from, s.mesh.position) || report;
           world.remove(s.mesh);
           shells.splice(i, 1);

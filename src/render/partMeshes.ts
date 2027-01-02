@@ -94,6 +94,8 @@ function turret(size: number, h: number, barrels: number, len: number, opt: { ho
     // blast bag (canvas bellows) where the barrel leaves the house
     const bag = new THREE.LatheGeometry([[br * 1.55, -0.75], [br * 1.5, -0.45], [br * 1.3, -0.15], [br * 1.18, 0.12], [br * 1.02, 0.3]].map(([r, y]) => new THREE.Vector2(r, y)), 14).rotateX(Math.PI / 2);
     mesh(withCrown(bag), MAT.canvas, b);
+    // muzzle node: the fire position is read from here, so a replacement gun model only has to put it at the bore end
+    const muzzle = new THREE.Object3D(); muzzle.name = 'muzzle'; muzzle.position.set(0, 0, len); b.add(muzzle);
     pitch.add(b);
   }
   yaw.add(pitch);
@@ -243,6 +245,7 @@ function torpedoMount(size: number, len: number) {
     const tube = new THREE.LatheGeometry([[0.02, -0.9], [0.26, -0.9], [0.3, -0.6], [0.3, len - 0.9], [0.26, len - 0.8], [0.24, len - 0.8], [0.24, -0.7], [0.02, -0.7]].map(([r, y]) => new THREE.Vector2(r, y)), 12).rotateX(Math.PI / 2);
     mesh(withCrown(tube), MAT.grey, b);
     mesh(withCrown(cyl(0.2, 0.2, 0.1, 10).rotateX(Math.PI / 2).translate(0, 0, len - 0.78)), MAT.black, b);
+    const muzzle = new THREE.Object3D(); muzzle.name = 'muzzle'; muzzle.position.set(0, 0, len); b.add(muzzle);
     pitch.add(b);
   }
   yaw.add(pitch); root.add(yaw);
